@@ -239,6 +239,7 @@ TasksModule.forRoot({
   hooks: { onRetry, onDead, onPoison, runInContext }, // optional
   client: new CloudTasksClient(), // optional
   route: 'internal/tasks', // optional; false mounts no endpoint
+  guards: [MyTasksGuard], // optional; replaces the built-in OIDC check
 });
 ```
 
@@ -247,11 +248,12 @@ TasksModule.forRoot({
 | `projectId` | GCP project of the queues.                                                                                                                                      |
 | `location`  | Region of the queues, e.g. `europe-west2`.                                                                                                                      |
 | `workerUrl` | Full URL of the task endpoint on the service that processes tasks, **including any global prefix** (e.g. `/v1`). Tasks are sent to `${workerUrl}/${task.name}`. |
-| `auth`      | `{ oidc }` to sign requests and verify them, or `false` to do neither (emulator only, or behind other authentication).                                          |
+| `auth`      | `{ oidc }` signs dispatched tasks with an OIDC token, which the built-in guard verifies. `false` does neither (emulator only).                                  |
 | `queues`    | `maxRetries` for every queue this app processes. Startup fails if a processor's queue is missing. An app that only dispatches can leave it out.                 |
 | `hooks`     | Lifecycle hooks; see [Recipes](#recipes). A hook that throws is logged and doesn't change the outcome.                                                          |
 | `client`    | A `CloudTasksClient` to use instead of the default, e.g. for the emulator or custom credentials.                                                                |
 | `route`     | Where the endpoint is mounted. Must match the path in `workerUrl`, after any global prefix. `false` mounts nothing, for an app that only dispatches.            |
+| `guards`    | Guards for the task endpoint, replacing the built-in `OidcGuard`. See [Authentication](#authentication).                                                        |
 
 Use `forRootAsync` to build options from other providers:
 
@@ -271,8 +273,30 @@ TasksModule.forRootAsync({
 
 ### Authentication
 
-With `auth.oidc`, dispatched tasks carry a Google-signed OIDC token for `serviceAccountEmail`. The endpoint verifies the token's signature and audience, and checks that its email is in `allowedCallers`.
+Signing and verifying are configured separately.
 
+**Signing:** with `auth.oidc`, `dispatch()` attaches a Google-signed OIDC token for `serviceAccountEmail` to every task.
+
+**Verifying:** by default, the endpoint runs the built-in `OidcGuard`. It checks the token's signature and audience, and that its email is verified and in `allowedCallers`. Use `guards` to change this:
+
+```ts
+// Your own guard instead of the built-in one
+TasksModule.forRootAsync({
+  imports: [AuthModule],
+  inject: [ConfigService],
+  useFactory: (config: ConfigService) => ({ /* ... */ }),
+  guards: [MyTasksGuard],
+});
+
+// The built-in check plus your own
+guards: [OidcGuard, MyTasksGuard],
+
+// No check in the app, e.g. when Cloud Run IAM already verifies the token
+guards: [],
+```
+
+- Guards are Nest guards resolved through dependency injection. Their dependencies must be global or come from the modules in `forRootAsync`'s `imports`. For full control over the path, guards and interceptors, mount your own controller instead (see [Recipes](#your-own-controller)).
+- Use `guards: []` only when nothing but Cloud Tasks can reach the endpoint: a Cloud Run service that requires authentication and only grants `roles/run.invoker` to the tasks service account. Anyone with invoker access can then run any task.
 - If the Cloud Run service itself requires authentication, set `audience` to the service URL or a custom audience configured on the service, so Cloud Run's own check accepts the token.
 - Global guards (`APP_GUARD`) also run on the task endpoint. If yours expects a user session, make it skip the task route.
 - Producer and worker must use the same `workerUrl` and `audience`.
@@ -376,6 +400,37 @@ TasksModule.forRoot({
 ```
 
 The emulator must be able to reach `workerUrl`, and its queues need creating first.
+
+### Your own controller
+
+Set `route: false` and call `TaskRunner` from a controller of your own. You then choose the path, guards, interceptors and prefix:
+
+```ts
+import { TaskRunner, type TaskHeaders } from '@jam-packed/nestjs-cloud-tasks';
+
+@Controller('internal/tasks')
+@UseGuards(MyTasksGuard)
+export class TasksController {
+  constructor(private readonly runner: TaskRunner) {}
+
+  @Post(':taskName')
+  @HttpCode(200)
+  async handle(
+    @Param('taskName') taskName: string,
+    @Body() body: unknown,
+    @Headers() headers: TaskHeaders,
+  ) {
+    const outcome = await this.runner.run(taskName, body, headers);
+    if (outcome === 'retry') {
+      // Use 500: Cloud Tasks slows the whole queue down on 503 and 429.
+      throw new InternalServerErrorException();
+    }
+    return { outcome };
+  }
+}
+```
+
+The URL must still be `${workerUrl}/${task.name}`.
 
 ### Testing processors
 

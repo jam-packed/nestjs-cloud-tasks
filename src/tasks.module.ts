@@ -1,5 +1,5 @@
 import { CloudTasksClient } from '@google-cloud/tasks';
-import { type DynamicModule, Module } from '@nestjs/common';
+import { type CanActivate, type DynamicModule, Module, type Type } from '@nestjs/common';
 import { DiscoveryModule } from '@nestjs/core';
 import { OAuth2Client } from 'google-auth-library';
 import { OidcGuard } from './oidc.guard.js';
@@ -36,21 +36,24 @@ const DEFAULT_ROUTE = 'internal/tasks';
 })
 export class TasksModule extends ConfigurableModuleClass {
   static override forRoot(options: typeof OPTIONS_TYPE): DynamicModule {
-    return withController(super.forRoot(options), options.route);
+    return withController(super.forRoot(options), options);
   }
 
   static override forRootAsync(options: typeof ASYNC_OPTIONS_TYPE): DynamicModule {
-    return withController(super.forRootAsync(options), options.route);
+    return withController(super.forRootAsync(options), options);
   }
 }
 
 function withController(
   module: DynamicModule,
-  route: string | false = DEFAULT_ROUTE,
+  {
+    route = DEFAULT_ROUTE,
+    guards = [OidcGuard],
+  }: { route?: string | false; guards?: Type<CanActivate>[] },
 ): DynamicModule {
   return {
     ...module,
     global: true,
-    controllers: route === false ? [] : [createTasksController(route)],
+    controllers: route === false ? [] : [createTasksController(route, guards)],
   };
 }

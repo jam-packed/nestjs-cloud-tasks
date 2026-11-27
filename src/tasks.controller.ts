@@ -1,5 +1,6 @@
 import {
   Body,
+  type CanActivate,
   Controller,
   Headers,
   HttpCode,
@@ -10,12 +11,11 @@ import {
   type Type,
   UseGuards,
 } from '@nestjs/common';
-import { OidcGuard } from './oidc.guard.js';
 import { type TaskHeaders, type TaskOutcome, TaskRunner } from './task-runner.js';
 
-export function createTasksController(route: string): Type {
+export function createTasksController(route: string, guards: Type<CanActivate>[]): Type {
   @Controller(route)
-  @UseGuards(OidcGuard)
+  @UseGuards(...guards)
   class TasksController {
     constructor(@Inject(TaskRunner) private readonly runner: TaskRunner) {}
 

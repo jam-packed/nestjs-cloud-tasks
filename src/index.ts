@@ -6,6 +6,7 @@ export type {
   TaskOptions,
   TaskPayload,
 } from './define-task.js';
+export { OidcGuard } from './oidc.guard.js';
 export { parsePayload, PayloadValidationError } from './payload-schema.js';
 export type {
   InferPayload,
