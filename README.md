@@ -90,7 +90,17 @@ export class SendWelcomeEmailProcessor implements TaskProcessor<typeof SendWelco
 }
 ```
 
-Register it as a provider in any module. It's found automatically at startup.
+Register it as a provider in any module, like any other service:
+
+```ts
+@Module({
+  imports: [MailerModule],
+  providers: [SendWelcomeEmailProcessor],
+})
+export class EmailModule {}
+```
+
+There's nothing else to wire up: at startup, `TasksModule` finds every provider marked with `@TaskProcessor` across the app and routes its task to it. The module only has to be imported somewhere in the app, and the processor must use the default (singleton) scope.
 
 ### 4. Dispatch it
 
