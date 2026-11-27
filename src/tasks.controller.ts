@@ -19,14 +19,15 @@ export function createTasksController(route: string, guards: Type<CanActivate>[]
   class TasksController {
     constructor(@Inject(TaskRunner) private readonly runner: TaskRunner) {}
 
-    @Post(':taskName')
+    @Post(':queue/:taskName')
     @HttpCode(200)
     async handle(
+      @Param('queue') queue: string,
       @Param('taskName') taskName: string,
       @Body() body: unknown,
       @Headers() headers: TaskHeaders,
     ): Promise<{ outcome: TaskOutcome }> {
-      const outcome = await this.runner.run(taskName, body, headers);
+      const outcome = await this.runner.run(queue, taskName, body, headers);
       // 500 rather than 503 or 429: Cloud Tasks slows the whole queue down on those.
       if (outcome === 'retry') {
         throw new InternalServerErrorException('Task failed and will be retried');

@@ -30,6 +30,7 @@ export type PoisonReason = 'unknown-task' | 'invalid-payload';
 
 export interface TaskPoisonEvent {
   reason: PoisonReason;
+  queue: string;
   taskName: string;
   body: unknown;
   error: unknown;

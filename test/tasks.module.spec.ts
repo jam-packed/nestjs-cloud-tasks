@@ -37,7 +37,7 @@ import {
 
 const SendEmail = defineTask({
   queue: 'emails',
-  name: 'emails.send',
+  name: 'send',
   payload: z.object({ to: z.email() }),
 });
 
@@ -100,7 +100,7 @@ describe('TasksModule', () => {
     const app = await boot(TasksModule.forRoot(baseOptions));
 
     const response = await request(app.getHttpServer())
-      .post('/internal/tasks/emails.send')
+      .post('/internal/tasks/emails/send')
       .send({ to: 'a@example.com' });
 
     expect(response.status).toBe(200);
@@ -112,7 +112,7 @@ describe('TasksModule', () => {
     const app = await boot(TasksModule.forRoot(baseOptions));
 
     const response = await request(app.getHttpServer())
-      .post('/internal/tasks/emails.send')
+      .post('/internal/tasks/emails/send')
       .set('X-CloudTasks-TaskRetryCount', '0')
       .send({ to: 'fail@example.com' });
 
@@ -123,7 +123,7 @@ describe('TasksModule', () => {
     const app = await boot(TasksModule.forRoot(baseOptions));
 
     const response = await request(app.getHttpServer())
-      .post('/internal/tasks/emails.send')
+      .post('/internal/tasks/emails/send')
       .set('X-CloudTasks-TaskRetryCount', '3')
       .send({ to: 'fail@example.com' });
 
@@ -135,10 +135,14 @@ describe('TasksModule', () => {
     const app = await boot(TasksModule.forRoot(baseOptions));
     const server = app.getHttpServer();
 
-    const unknown = await request(server).post('/internal/tasks/emails.nope').send({});
-    const invalid = await request(server).post('/internal/tasks/emails.send').send({ to: 1 });
+    const unknown = await request(server).post('/internal/tasks/emails/nope').send({});
+    const wrongQueue = await request(server)
+      .post('/internal/tasks/reports/send')
+      .send({ to: 'a@example.com' });
+    const invalid = await request(server).post('/internal/tasks/emails/send').send({ to: 1 });
 
     expect([unknown.status, unknown.body]).toEqual([200, { outcome: 'poison' }]);
+    expect([wrongQueue.status, wrongQueue.body]).toEqual([200, { outcome: 'poison' }]);
     expect([invalid.status, invalid.body]).toEqual([200, { outcome: 'poison' }]);
   });
 
@@ -146,7 +150,7 @@ describe('TasksModule', () => {
     const app = await boot(TasksModule.forRoot({ ...baseOptions, route: 'jobs' }));
 
     const response = await request(app.getHttpServer())
-      .post('/jobs/emails.send')
+      .post('/jobs/emails/send')
       .send({ to: 'a@example.com' });
 
     expect(response.status).toBe(200);
@@ -156,7 +160,7 @@ describe('TasksModule', () => {
     const app = await boot(TasksModule.forRoot({ ...baseOptions, route: false }));
 
     const response = await request(app.getHttpServer())
-      .post('/internal/tasks/emails.send')
+      .post('/internal/tasks/emails/send')
       .send({ to: 'a@example.com' });
 
     expect(response.status).toBe(404);
@@ -169,7 +173,7 @@ describe('TasksModule', () => {
     const app = await boot(TasksModule.forRootAsync({ useFactory: () => baseOptions }));
 
     const response = await request(app.getHttpServer())
-      .post('/internal/tasks/emails.send')
+      .post('/internal/tasks/emails/send')
       .send({ to: 'a@example.com' });
 
     expect(response.status).toBe(200);
@@ -203,7 +207,7 @@ describe('TasksModule', () => {
     }
 
     const send = (app: INestApplication, token?: string) => {
-      const req = request(app.getHttpServer()).post('/internal/tasks/emails.send');
+      const req = request(app.getHttpServer()).post('/internal/tasks/emails/send');
       return (token ? req.set('Authorization', `Bearer ${token}`) : req).send({
         to: 'a@example.com',
       });
@@ -280,7 +284,7 @@ describe('custom guards', () => {
   };
 
   const send = (app: INestApplication, secret?: string) => {
-    const req = request(app.getHttpServer()).post('/internal/tasks/emails.send');
+    const req = request(app.getHttpServer()).post('/internal/tasks/emails/send');
     return (secret ? req.set('X-Secret', secret) : req).send({ to: 'a@example.com' });
   };
 
@@ -340,14 +344,15 @@ describe('a custom controller calling TaskRunner', () => {
   class JobsController {
     constructor(@Inject(TaskRunner) private readonly runner: TaskRunner) {}
 
-    @Post(':taskName')
+    @Post(':queue/:taskName')
     @HttpCode(200)
     async handle(
+      @Param('queue') queue: string,
       @Param('taskName') taskName: string,
       @Body() body: unknown,
       @Headers() headers: TaskHeaders,
     ) {
-      const outcome = await this.runner.run(taskName, body, headers);
+      const outcome = await this.runner.run(queue, taskName, body, headers);
       if (outcome === 'retry') {
         throw new InternalServerErrorException();
       }
@@ -364,13 +369,13 @@ describe('a custom controller calling TaskRunner', () => {
     ]);
     const server = app.getHttpServer();
 
-    const denied = await request(server).post('/v1/jobs/emails.send').send({ to: 'a@example.com' });
+    const denied = await request(server).post('/v1/jobs/emails/send').send({ to: 'a@example.com' });
     const ok = await request(server)
-      .post('/v1/jobs/emails.send')
+      .post('/v1/jobs/emails/send')
       .set('X-Secret', 's3cret')
       .send({ to: 'a@example.com' });
     const failed = await request(server)
-      .post('/v1/jobs/emails.send')
+      .post('/v1/jobs/emails/send')
       .set('X-Secret', 's3cret')
       .send({ to: 'fail@example.com' });
 

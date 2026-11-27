@@ -36,8 +36,9 @@ export class TaskRegistry implements OnModuleInit {
   }
 
   register(task: AnyTaskDefinition, processor: TaskProcessor<AnyTaskDefinition>): void {
-    if (this.registrations.has(task.name)) {
-      throw new Error(`Task "${task.name}" has more than one processor.`);
+    const key = registrationKey(task.queue, task.name);
+    if (this.registrations.has(key)) {
+      throw new Error(`Task "${task.name}" on queue "${task.queue}" has more than one processor.`);
     }
     const maxRetries = task.maxRetries ?? this.options.queues?.[task.queue]?.maxRetries;
     if (maxRetries === undefined) {
@@ -45,10 +46,14 @@ export class TaskRegistry implements OnModuleInit {
         `Task "${task.name}" uses queue "${task.queue}", which isn't configured in TasksModule \`queues\`.`,
       );
     }
-    this.registrations.set(task.name, { task, processor, maxRetries });
+    this.registrations.set(key, { task, processor, maxRetries });
   }
 
-  get(taskName: string): TaskRegistration | undefined {
-    return this.registrations.get(taskName);
+  get(queue: string, taskName: string): TaskRegistration | undefined {
+    return this.registrations.get(registrationKey(queue, taskName));
   }
+}
+
+function registrationKey(queue: string, taskName: string): string {
+  return `${queue}/${taskName}`;
 }

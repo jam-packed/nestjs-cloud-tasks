@@ -1,7 +1,12 @@
 import * as v from 'valibot';
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
-import { parsePayload, PayloadValidationError, type PayloadSchema } from '../src/index.js';
+import {
+  defineTask,
+  parsePayload,
+  PayloadValidationError,
+  type PayloadSchema,
+} from '../src/index.js';
 
 interface Payload {
   id: string;
@@ -61,5 +66,15 @@ describe('parsePayload', () => {
     const input = { anything: true };
 
     await expect(parsePayload(undefined, input)).resolves.toBe(input);
+  });
+});
+
+describe('defineTask', () => {
+  it.each(['emails/x', 'emails?x', ''])('rejects the task name %j', (name) => {
+    expect(() => defineTask({ queue: 'emails', name })).toThrow(/Invalid task name/);
+  });
+
+  it.each(['emails.v2', 'emails/x', ''])('rejects the queue %j', (queue) => {
+    expect(() => defineTask({ queue, name: 'send' })).toThrow(/Invalid queue/);
   });
 });

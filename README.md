@@ -51,7 +51,7 @@ import { TasksModule } from '@jam-packed/nestjs-cloud-tasks';
 export class AppModule {}
 ```
 
-The module is global, so `TaskDispatcher` can be injected anywhere. It mounts the task endpoint at `POST /internal/tasks/:taskName`.
+The module is global, so `TaskDispatcher` can be injected anywhere. It mounts the task endpoint at `POST /internal/tasks/:queue/:taskName`.
 
 ### 2. Define a task
 
@@ -61,12 +61,14 @@ import { z } from 'zod';
 
 export const SendWelcomeEmail = defineTask({
   queue: 'emails',
-  name: 'emails.welcome',
+  name: 'welcome',
   payload: z.object({ userId: z.uuid(), locale: z.string().default('en') }),
 });
 ```
 
-`queue` is the Cloud Tasks queue ID. `name` identifies the task: it must be unique and becomes part of the URL, so use letters, digits, `.`, `_` and `-`.
+`queue` is the Cloud Tasks queue ID. `name` identifies the task within its queue: `welcome` on `emails` and `welcome` on `sms` are different tasks. Both become part of the URL, so names use letters, digits, `.`, `_` and `-`.
+
+Because the queue is part of a task's URL, moving a task to another queue needs care: tasks already waiting in the old queue still call the old URL, and are dropped as poison messages once its processor has moved. Let the old queue empty before deploying the move.
 
 ### 3. Write a processor
 
@@ -128,7 +130,7 @@ When Cloud Tasks calls the endpoint, the payload is validated and passed to `pro
 | `process()` throws, `shouldRetry()` allows it and retries are left | 500      | retries with backoff     |
 | `process()` throws, and no retries are left or it isn't retryable  | 200      | done, after `dead()` ran |
 | `dead()` throws                                                    | 500      | retries the whole task   |
-| No processor for the task name                                     | 200      | done (poison message)    |
+| No processor for the queue and task name                           | 200      | done (poison message)    |
 | Payload fails validation                                           | 200      | done (poison message)    |
 | Missing or invalid OIDC token                                      | 401      | retries                  |
 
@@ -147,7 +149,7 @@ import * as v from 'valibot';
 
 export const SendWelcomeEmail = defineTask({
   queue: 'emails',
-  name: 'emails.welcome',
+  name: 'welcome',
   payload: v.object({ userId: v.pipe(v.string(), v.uuid()) }),
 });
 ```
@@ -160,7 +162,7 @@ import { validateOrReject } from 'class-validator';
 
 export const SendWelcomeEmail = defineTask({
   queue: 'emails',
-  name: 'emails.welcome',
+  name: 'welcome',
   payload: async (input) => {
     const dto = plainToInstance(SendWelcomeEmailDto, input);
     await validateOrReject(dto, { whitelist: true, forbidNonWhitelisted: true });
@@ -174,7 +176,7 @@ export const SendWelcomeEmail = defineTask({
 ```ts
 export const SendWelcomeEmail = defineTask<{ userId: string }>({
   queue: 'emails',
-  name: 'emails.welcome',
+  name: 'welcome',
 });
 ```
 
@@ -182,7 +184,7 @@ export const SendWelcomeEmail = defineTask<{ userId: string }>({
 
 - **`shouldRetry(error, context)`** is optional and defaults to retrying everything. Return `false` only for errors you know are permanent, such as a record that no longer exists. Unknown errors should stay retryable.
 - **`dead(payload, error, context)`** runs once a task is given up on. Use it to record the failure somewhere people will see it, such as a status column, a failure table or an alert. It's the only place a final failure is reported to your code.
-- **Poison messages** (an unknown task name, or a payload that fails validation) are logged at error level, passed to the `onPoison` hook, and acknowledged so they don't loop. `dead()` is not called, since there's no valid payload to give it.
+- **Poison messages** (no processor for the queue and task name, or a payload that fails validation) are logged at error level, passed to the `onPoison` hook, and acknowledged so they don't loop. `dead()` is not called, since there's no valid payload to give it.
 
 ```ts
 @TaskProcessor(SyncInvoice)
@@ -224,7 +226,7 @@ Per-task settings go on the definition:
 ```ts
 export const GenerateReport = defineTask({
   queue: 'reports',
-  name: 'reports.generate',
+  name: 'generate',
   payload: ReportSchema,
   maxRetries: 3, // overrides the queue's maxRetries
   dispatchDeadlineSeconds: 1800, // see "Timeouts" below
@@ -253,17 +255,17 @@ TasksModule.forRoot({
 });
 ```
 
-| Option      | Description                                                                                                                                                     |
-| ----------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `projectId` | GCP project of the queues.                                                                                                                                      |
-| `location`  | Region of the queues, e.g. `europe-west2`.                                                                                                                      |
-| `workerUrl` | Full URL of the task endpoint on the service that processes tasks, **including any global prefix** (e.g. `/v1`). Tasks are sent to `${workerUrl}/${task.name}`. |
-| `auth`      | `{ oidc }` signs dispatched tasks with an OIDC token, which the built-in guard verifies. `false` does neither (emulator only).                                  |
-| `queues`    | `maxRetries` for every queue this app processes. Startup fails if a processor's queue is missing. An app that only dispatches can leave it out.                 |
-| `hooks`     | Lifecycle hooks; see [Recipes](#recipes). A hook that throws is logged and doesn't change the outcome.                                                          |
-| `client`    | A `CloudTasksClient` to use instead of the default, e.g. for the emulator or custom credentials.                                                                |
-| `route`     | Where the endpoint is mounted. Must match the path in `workerUrl`, after any global prefix. `false` mounts nothing, for an app that only dispatches.            |
-| `guards`    | Guards for the task endpoint, replacing the built-in `OidcGuard`. See [Authentication](#authentication).                                                        |
+| Option      | Description                                                                                                                                                                   |
+| ----------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `projectId` | GCP project of the queues.                                                                                                                                                    |
+| `location`  | Region of the queues, e.g. `europe-west2`.                                                                                                                                    |
+| `workerUrl` | Full URL of the task endpoint on the service that processes tasks, **including any global prefix** (e.g. `/v1`). Tasks are sent to `${workerUrl}/${task.queue}/${task.name}`. |
+| `auth`      | `{ oidc }` signs dispatched tasks with an OIDC token, which the built-in guard verifies. `false` does neither (emulator only).                                                |
+| `queues`    | `maxRetries` for every queue this app processes. Startup fails if a processor's queue is missing. An app that only dispatches can leave it out.                               |
+| `hooks`     | Lifecycle hooks; see [Recipes](#recipes). A hook that throws is logged and doesn't change the outcome.                                                                        |
+| `client`    | A `CloudTasksClient` to use instead of the default, e.g. for the emulator or custom credentials.                                                                              |
+| `route`     | Where the endpoint is mounted. Must match the path in `workerUrl`, after any global prefix. `false` mounts nothing, for an app that only dispatches.                          |
+| `guards`    | Guards for the task endpoint, replacing the built-in `OidcGuard`. See [Authentication](#authentication).                                                                      |
 
 Use `forRootAsync` to build options from other providers:
 
@@ -362,9 +364,10 @@ Every final failure and poison message is logged at error level by the `Tasks` l
 
 ```ts
 hooks: {
-  onRetry: ({ task }) => metrics.increment('tasks.retry', { task: task.name }),
-  onDead: ({ task }) => metrics.increment('tasks.dead', { task: task.name }),
-  onPoison: ({ taskName, reason }) => metrics.increment('tasks.poison', { task: taskName, reason }),
+  onRetry: ({ task }) => metrics.increment('tasks.retry', { queue: task.queue, task: task.name }),
+  onDead: ({ task }) => metrics.increment('tasks.dead', { queue: task.queue, task: task.name }),
+  onPoison: ({ queue, taskName, reason }) =>
+    metrics.increment('tasks.poison', { queue, task: taskName, reason }),
 },
 ```
 
@@ -423,14 +426,15 @@ import { TaskRunner, type TaskHeaders } from '@jam-packed/nestjs-cloud-tasks';
 export class TasksController {
   constructor(private readonly runner: TaskRunner) {}
 
-  @Post(':taskName')
+  @Post(':queue/:taskName')
   @HttpCode(200)
   async handle(
+    @Param('queue') queue: string,
     @Param('taskName') taskName: string,
     @Body() body: unknown,
     @Headers() headers: TaskHeaders,
   ) {
-    const outcome = await this.runner.run(taskName, body, headers);
+    const outcome = await this.runner.run(queue, taskName, body, headers);
     if (outcome === 'retry') {
       // Use 500: Cloud Tasks slows the whole queue down on 503 and 429.
       throw new InternalServerErrorException();
@@ -440,11 +444,11 @@ export class TasksController {
 }
 ```
 
-The URL must still be `${workerUrl}/${task.name}`.
+The URL must still be `${workerUrl}/${task.queue}/${task.name}`.
 
 ### Testing processors
 
-Processors are plain classes, so unit-test `process()`, `shouldRetry()` and `dead()` directly. To test the full flow through validation and retries, inject `TaskRunner` and call `run(taskName, body, headers)`, which returns `'completed' | 'retry' | 'dead' | 'poison'`.
+Processors are plain classes, so unit-test `process()`, `shouldRetry()` and `dead()` directly. To test the full flow through validation and retries, inject `TaskRunner` and call `run(queue, taskName, body, headers)`, which returns `'completed' | 'retry' | 'dead' | 'poison'`.
 
 ## Coming from BullMQ
 

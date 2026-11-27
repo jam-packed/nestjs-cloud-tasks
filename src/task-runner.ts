@@ -26,11 +26,16 @@ export class TaskRunner {
     this.hooks = options.hooks ?? {};
   }
 
-  async run(taskName: string, body: unknown, headers: TaskHeaders): Promise<TaskOutcome> {
+  async run(
+    queue: string,
+    taskName: string,
+    body: unknown,
+    headers: TaskHeaders,
+  ): Promise<TaskOutcome> {
     const context = contextFromHeaders(headers);
-    const registration = this.registry.get(taskName);
+    const registration = this.registry.get(queue, taskName);
     if (!registration) {
-      return this.poison('unknown-task', taskName, body, context, undefined);
+      return this.poison('unknown-task', queue, taskName, body, context, undefined);
     }
 
     let payload: unknown;
@@ -38,7 +43,7 @@ export class TaskRunner {
       payload = await parsePayload(registration.task.payload, body);
     } catch (error) {
       if (error instanceof PayloadValidationError) {
-        return this.poison('invalid-payload', taskName, body, context, error);
+        return this.poison('invalid-payload', queue, taskName, body, context, error);
       }
       throw error;
     }
@@ -63,14 +68,14 @@ export class TaskRunner {
 
     if (retryable && context.retryCount < maxRetries) {
       this.logger.warn(
-        `Task ${task.name} (${context.taskId ?? 'no id'}) failed on attempt ${String(attempt)} of ${String(maxRetries + 1)}, retrying: ${messageOf(error)}`,
+        `Task ${task.queue}/${task.name} (${context.taskId ?? 'no id'}) failed on attempt ${String(attempt)} of ${String(maxRetries + 1)}, retrying: ${messageOf(error)}`,
       );
       await this.notify('onRetry', () => this.hooks.onRetry?.({ ...execution, error }));
       return 'retry';
     }
 
     this.logger.error(
-      `Giving up on task ${task.name} (${context.taskId ?? 'no id'}) after ${String(attempt)} attempt(s)${retryable ? '' : ' (not retryable)'}: ${messageOf(error)}`,
+      `Giving up on task ${task.queue}/${task.name} (${context.taskId ?? 'no id'}) after ${String(attempt)} attempt(s)${retryable ? '' : ' (not retryable)'}: ${messageOf(error)}`,
       error instanceof Error ? error.stack : undefined,
     );
     await this.inContext(execution, () => processor.dead(execution.payload, error, context));
@@ -80,16 +85,17 @@ export class TaskRunner {
 
   private async poison(
     reason: PoisonReason,
+    queue: string,
     taskName: string,
     body: unknown,
     context: TaskContext,
     error: unknown,
   ): Promise<TaskOutcome> {
     this.logger.error(
-      `Dropping poison message for task ${taskName} (${context.taskId ?? 'no id'}): ${reason}${error ? `: ${messageOf(error)}` : ''}`,
+      `Dropping poison message for task ${queue}/${taskName} (${context.taskId ?? 'no id'}): ${reason}${error ? `: ${messageOf(error)}` : ''}`,
     );
     await this.notify('onPoison', () =>
-      this.hooks.onPoison?.({ reason, taskName, body, error, context }),
+      this.hooks.onPoison?.({ reason, queue, taskName, body, error, context }),
     );
     return 'poison';
   }

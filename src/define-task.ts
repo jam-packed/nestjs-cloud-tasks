@@ -25,12 +25,18 @@ export interface TaskOptions {
 }
 
 const TASK_NAME = /^[A-Za-z0-9._-]+$/;
+const QUEUE_ID = /^[A-Za-z0-9-]+$/;
 
 export function defineTask<S extends PayloadSchema>(
   options: TaskOptions & { payload: S },
 ): TaskDefinition<InferPayload<S>, InferPayloadInput<S>>;
 export function defineTask<P>(options: TaskOptions): TaskDefinition<P>;
 export function defineTask(options: TaskOptions & { payload?: PayloadSchema }): AnyTaskDefinition {
+  if (!QUEUE_ID.test(options.queue)) {
+    throw new Error(
+      `Invalid queue "${options.queue}": use the Cloud Tasks queue ID, which has only letters, digits and "-".`,
+    );
+  }
   if (!TASK_NAME.test(options.name)) {
     throw new Error(
       `Invalid task name "${options.name}": use only letters, digits, ".", "_" and "-", since it becomes part of the URL.`,

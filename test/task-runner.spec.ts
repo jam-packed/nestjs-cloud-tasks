@@ -16,7 +16,7 @@ import { TaskRegistry } from '../src/task-registry.js';
 
 const SendEmail = defineTask({
   queue: 'emails',
-  name: 'emails.send',
+  name: 'send',
   payload: z.object({ to: z.email(), retries: z.number().default(0) }),
 });
 
@@ -65,7 +65,7 @@ describe('TaskRunner', () => {
   it('passes the parsed payload and context to process', async () => {
     const { runner, processor } = setup();
 
-    await expect(runner.run('emails.send', { to: 'a@b.co' }, headers(1))).resolves.toBe(
+    await expect(runner.run('emails', 'send', { to: 'a@b.co' }, headers(1))).resolves.toBe(
       'completed',
     );
     expect(processor.process).toHaveBeenCalledWith(
@@ -77,7 +77,7 @@ describe('TaskRunner', () => {
   it('treats missing Cloud Tasks headers as the first attempt', async () => {
     const { runner, processor } = setup();
 
-    await runner.run('emails.send', { to: 'a@b.co' }, {});
+    await runner.run('emails', 'send', { to: 'a@b.co' }, {});
 
     expect(processor.process).toHaveBeenCalledWith(expect.anything(), {
       taskId: undefined,
@@ -97,7 +97,9 @@ describe('TaskRunner', () => {
         hooks: { onRetry },
       });
 
-      await expect(runner.run('emails.send', { to: 'a@b.co' }, headers(1))).resolves.toBe('retry');
+      await expect(runner.run('emails', 'send', { to: 'a@b.co' }, headers(1))).resolves.toBe(
+        'retry',
+      );
       expect(processor.dead).not.toHaveBeenCalled();
       expect(onRetry).toHaveBeenCalledWith(expect.objectContaining({ error, task: SendEmail }));
     });
@@ -109,7 +111,9 @@ describe('TaskRunner', () => {
         hooks: { onDead },
       });
 
-      await expect(runner.run('emails.send', { to: 'a@b.co' }, headers(2))).resolves.toBe('dead');
+      await expect(runner.run('emails', 'send', { to: 'a@b.co' }, headers(2))).resolves.toBe(
+        'dead',
+      );
       expect(processor.dead).toHaveBeenCalledWith(
         { to: 'a@b.co', retries: 0 },
         error,
@@ -124,7 +128,9 @@ describe('TaskRunner', () => {
         processor: fakeProcessor({ process: () => Promise.reject(error), shouldRetry }),
       });
 
-      await expect(runner.run('emails.send', { to: 'a@b.co' }, headers(0))).resolves.toBe('dead');
+      await expect(runner.run('emails', 'send', { to: 'a@b.co' }, headers(0))).resolves.toBe(
+        'dead',
+      );
       expect(shouldRetry).toHaveBeenCalledWith(error, expect.objectContaining({ retryCount: 0 }));
       expect(processor.dead).toHaveBeenCalled();
     });
@@ -135,8 +141,12 @@ describe('TaskRunner', () => {
         processor: fakeProcessor({ process: () => Promise.reject(error) }),
       });
 
-      await expect(runner.run('emails.send', { to: 'a@b.co' }, headers(4))).resolves.toBe('retry');
-      await expect(runner.run('emails.send', { to: 'a@b.co' }, headers(5))).resolves.toBe('dead');
+      await expect(runner.run('emails', 'send', { to: 'a@b.co' }, headers(4))).resolves.toBe(
+        'retry',
+      );
+      await expect(runner.run('emails', 'send', { to: 'a@b.co' }, headers(5))).resolves.toBe(
+        'dead',
+      );
     });
 
     it('rejects when dead itself throws, so the task is retried', async () => {
@@ -148,7 +158,9 @@ describe('TaskRunner', () => {
         }),
       });
 
-      await expect(runner.run('emails.send', { to: 'a@b.co' }, headers(2))).rejects.toBe(deadError);
+      await expect(runner.run('emails', 'send', { to: 'a@b.co' }, headers(2))).rejects.toBe(
+        deadError,
+      );
     });
   });
 
@@ -157,11 +169,11 @@ describe('TaskRunner', () => {
       const onPoison = vi.fn();
       const { runner } = setup({ hooks: { onPoison } });
 
-      await expect(runner.run('emails.unknown', { to: 'a@b.co' }, headers(0))).resolves.toBe(
+      await expect(runner.run('emails', 'unknown', { to: 'a@b.co' }, headers(0))).resolves.toBe(
         'poison',
       );
       expect(onPoison).toHaveBeenCalledWith(
-        expect.objectContaining({ reason: 'unknown-task', taskName: 'emails.unknown' }),
+        expect.objectContaining({ reason: 'unknown-task', queue: 'emails', taskName: 'unknown' }),
       );
     });
 
@@ -169,7 +181,9 @@ describe('TaskRunner', () => {
       const onPoison = vi.fn();
       const { runner, processor } = setup({ hooks: { onPoison } });
 
-      await expect(runner.run('emails.send', { to: 'nope' }, headers(0))).resolves.toBe('poison');
+      await expect(runner.run('emails', 'send', { to: 'nope' }, headers(0))).resolves.toBe(
+        'poison',
+      );
       expect(processor.process).not.toHaveBeenCalled();
       expect(onPoison).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -183,24 +197,24 @@ describe('TaskRunner', () => {
     it('drops a payload rejected by a parser function', async () => {
       const task = defineTask({
         queue: 'emails',
-        name: 'emails.send',
+        name: 'send',
         payload: () => {
           throw new Error('bad');
         },
       });
       const { runner, processor } = setup({ task: task });
 
-      await expect(runner.run('emails.send', {}, headers(0))).resolves.toBe('poison');
+      await expect(runner.run('emails', 'send', {}, headers(0))).resolves.toBe('poison');
       expect(processor.process).not.toHaveBeenCalled();
     });
   });
 
   it('passes the body through when the task has no schema', async () => {
     const { runner, processor } = setup({
-      task: defineTask({ queue: 'emails', name: 'emails.send' }),
+      task: defineTask({ queue: 'emails', name: 'send' }),
     });
 
-    await runner.run('emails.send', { anything: 1 }, headers(0));
+    await runner.run('emails', 'send', { anything: 1 }, headers(0));
 
     expect(processor.process).toHaveBeenCalledWith({ anything: 1 }, expect.anything());
   });
@@ -214,7 +228,7 @@ describe('TaskRunner', () => {
       },
     });
 
-    await expect(runner.run('emails.unknown', {}, headers(0))).resolves.toBe('poison');
+    await expect(runner.run('emails', 'unknown', {}, headers(0))).resolves.toBe('poison');
   });
 
   it('runs process and dead inside runInContext', async () => {
@@ -239,7 +253,7 @@ describe('TaskRunner', () => {
       },
     });
 
-    await runner.run('emails.send', { to: 'a@b.co' }, headers(2));
+    await runner.run('emails', 'send', { to: 'a@b.co' }, headers(2));
 
     expect(calls).toEqual(['enter a@b.co', 'process', 'enter a@b.co', 'dead', 'exit']);
   });
@@ -264,6 +278,23 @@ describe('TaskRegistry', () => {
     expect(() => {
       registry.register(SendEmail, fakeProcessor());
     }).toThrow(/more than one processor/);
+  });
+
+  it('allows the same task name on different queues', async () => {
+    const registry = new TaskRegistry(
+      options({ emails: { maxRetries: 1 }, sms: { maxRetries: 1 } }),
+      {} as DiscoveryService,
+    );
+    const emailProcessor = fakeProcessor();
+    const smsProcessor = fakeProcessor();
+    registry.register(defineTask({ queue: 'emails', name: 'send' }), emailProcessor);
+    registry.register(defineTask({ queue: 'sms', name: 'send' }), smsProcessor);
+    const runner = new TaskRunner(options({}), registry);
+
+    await runner.run('sms', 'send', { to: '+44' }, headers(0));
+
+    expect(smsProcessor.process).toHaveBeenCalled();
+    expect(emailProcessor.process).not.toHaveBeenCalled();
   });
 
   it('rejects a task whose queue is not configured', () => {

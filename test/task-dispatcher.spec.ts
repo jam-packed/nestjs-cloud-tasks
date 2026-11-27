@@ -5,7 +5,7 @@ import { defineTask, TaskDispatcher, type TasksModuleOptions } from '../src/inde
 
 const SendEmail = defineTask({
   queue: 'emails',
-  name: 'emails.send',
+  name: 'send',
   payload: z.object({ to: z.email() }),
   dispatchDeadlineSeconds: 600,
 });
@@ -40,7 +40,7 @@ describe('TaskDispatcher', () => {
         dispatchDeadline: { seconds: 600 },
         httpRequest: {
           httpMethod: 'POST',
-          url: 'https://worker.example/internal/tasks/emails.send',
+          url: 'https://worker.example/internal/tasks/emails/send',
           headers: { 'Content-Type': 'application/json' },
           body: Buffer.from(JSON.stringify({ to: 'a@b.co' })),
           oidcToken: {

@@ -48,7 +48,7 @@ export class TaskDispatcher {
           }),
           httpRequest: {
             httpMethod: 'POST',
-            url: `${workerUrl.replace(/\/+$/, '')}/${task.name}`,
+            url: `${workerUrl.replace(/\/+$/, '')}/${task.queue}/${task.name}`,
             headers: { 'Content-Type': 'application/json' },
             body: Buffer.from(JSON.stringify(payload)),
             ...(auth && {
