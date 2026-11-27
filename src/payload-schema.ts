@@ -11,6 +11,9 @@ export type InferPayload<S> =
       ? Awaited<R>
       : never;
 
+export type InferPayloadInput<S> =
+  S extends StandardSchemaV1<infer I, unknown> ? I : InferPayload<S>;
+
 export class PayloadValidationError extends Error {
   override readonly name = 'PayloadValidationError';
 

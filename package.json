@@ -53,7 +53,8 @@
     "check:exports": "attw --pack ."
   },
   "dependencies": {
-    "@standard-schema/spec": "^1.1.0"
+    "@standard-schema/spec": "^1.1.0",
+    "google-auth-library": "^11.3.4"
   },
   "peerDependencies": {
     "@google-cloud/tasks": "^6.0.0 || ^7.0.0",
@@ -68,11 +69,15 @@
     "@google-cloud/tasks": "^7.3.1",
     "@nestjs/common": "^12.6.2",
     "@nestjs/core": "^12.6.2",
+    "@nestjs/platform-express": "^12.6.2",
+    "@nestjs/testing": "^12.6.2",
     "@types/node": "^22.20.7",
+    "@types/supertest": "^7.2.1",
     "eslint": "^10.15.0",
     "prettier": "^3.10.1",
     "reflect-metadata": "^0.2.2",
     "rxjs": "^7.8.2",
+    "supertest": "^7.3.2",
     "tsup": "^9.0.0",
     "typescript": "~6.0.3",
     "typescript-eslint": "^8.74.0",
