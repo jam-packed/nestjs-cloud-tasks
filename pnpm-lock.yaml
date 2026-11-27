@@ -11,9 +11,6 @@ importers:
       '@standard-schema/spec':
         specifier: ^1.1.0
         version: 1.1.0
-      google-auth-library:
-        specifier: ^11.3.4
-        version: 11.3.4
     devDependencies:
       '@arethetypeswrong/cli':
         specifier: ^0.18.5

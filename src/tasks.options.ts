@@ -10,10 +10,8 @@ export interface QueueOptions {
 export interface OidcAuthOptions {
   /** The service account Cloud Tasks signs requests as. */
   serviceAccountEmail: string;
-  /** Defaults to `workerUrl`. */
+  /** Audience of the token. Defaults to `workerUrl`. */
   audience?: string;
-  /** Service accounts allowed to call the worker. Defaults to `[serviceAccountEmail]`. */
-  allowedCallers?: string[];
 }
 
 export interface TaskExecution {
@@ -50,7 +48,7 @@ export interface TasksModuleOptions {
   location: string;
   /** Full URL of the worker's task endpoint, including any global prefix, e.g. `https://worker.run.app/internal/tasks`. */
   workerUrl: string;
-  /** `false` disables OIDC on both sides. Only use it with the emulator or behind other authentication. */
+  /** Signs dispatched tasks with an OIDC token. `false` sends unsigned tasks, e.g. to the emulator. */
   auth: { oidc: OidcAuthOptions } | false;
   /** Required for every queue this app processes tasks from. */
   queues?: Record<string, QueueOptions>;

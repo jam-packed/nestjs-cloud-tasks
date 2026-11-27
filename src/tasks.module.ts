@@ -1,8 +1,6 @@
 import { CloudTasksClient } from '@google-cloud/tasks';
-import { type CanActivate, type DynamicModule, Module, type Type } from '@nestjs/common';
+import { type DynamicModule, Module } from '@nestjs/common';
 import { DiscoveryModule } from '@nestjs/core';
-import { OAuth2Client } from 'google-auth-library';
-import { OidcGuard } from './oidc.guard.js';
 import { TaskDispatcher } from './task-dispatcher.js';
 import { TaskRegistry } from './task-registry.js';
 import { TaskRunner } from './task-runner.js';
@@ -13,10 +11,14 @@ import {
   ConfigurableModuleClass,
   OPTIONS_TYPE,
   TASKS_MODULE_OPTIONS,
+  type TasksEndpointOptions,
 } from './tasks.module-definition.js';
 import type { TasksModuleOptions } from './tasks.options.js';
 
 const DEFAULT_ROUTE = 'internal/tasks';
+
+// The builder's static types only allow optional extras, so its methods are called directly to require `guards`.
+const TasksModuleBase = ConfigurableModuleClass as unknown as new () => object;
 
 @Module({
   imports: [DiscoveryModule],
@@ -24,8 +26,6 @@ const DEFAULT_ROUTE = 'internal/tasks';
     TaskRegistry,
     TaskRunner,
     TaskDispatcher,
-    OidcGuard,
-    { provide: OAuth2Client, useFactory: () => new OAuth2Client() },
     {
       provide: CLOUD_TASKS_CLIENT,
       useFactory: (options: TasksModuleOptions) => options.client ?? new CloudTasksClient(),
@@ -34,26 +34,28 @@ const DEFAULT_ROUTE = 'internal/tasks';
   ],
   exports: [TaskDispatcher, TaskRunner],
 })
-export class TasksModule extends ConfigurableModuleClass {
-  static override forRoot(options: typeof OPTIONS_TYPE): DynamicModule {
-    return withController(super.forRoot(options), options);
+export class TasksModule extends TasksModuleBase {
+  static forRoot(options: typeof OPTIONS_TYPE & TasksEndpointOptions): DynamicModule {
+    return withController(ConfigurableModuleClass.forRoot.call(this, options), options);
   }
 
-  static override forRootAsync(options: typeof ASYNC_OPTIONS_TYPE): DynamicModule {
-    return withController(super.forRootAsync(options), options);
+  static forRootAsync(options: typeof ASYNC_OPTIONS_TYPE & TasksEndpointOptions): DynamicModule {
+    return withController(ConfigurableModuleClass.forRootAsync.call(this, options), options);
   }
 }
 
-function withController(
-  module: DynamicModule,
-  {
-    route = DEFAULT_ROUTE,
-    guards = [OidcGuard],
-  }: { route?: string | false; guards?: Type<CanActivate>[] },
-): DynamicModule {
+function withController(module: DynamicModule, endpoint: TasksEndpointOptions): DynamicModule {
+  if (endpoint.route !== false && !Array.isArray(endpoint.guards)) {
+    throw new Error(
+      'TasksModule needs `guards` to protect the task endpoint: pass your guards, `[]` to run no check, or `route: false` to mount no endpoint.',
+    );
+  }
   return {
     ...module,
     global: true,
-    controllers: route === false ? [] : [createTasksController(route, guards)],
+    controllers:
+      endpoint.route === false
+        ? []
+        : [createTasksController(endpoint.route ?? DEFAULT_ROUTE, endpoint.guards)],
   };
 }

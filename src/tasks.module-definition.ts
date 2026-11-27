@@ -3,22 +3,25 @@ import type { TasksModuleOptions } from './tasks.options.js';
 
 export const CLOUD_TASKS_CLIENT = Symbol('CLOUD_TASKS_CLIENT');
 
-export interface TasksModuleExtras {
-  /** Path the task endpoint is mounted at, or `false` for an app that only dispatches. */
-  route: string | false;
-  /**
-   * Guards for the task endpoint, replacing the built-in `OidcGuard`. `[]` means no check in the app.
-   * Their dependencies must be global or come from `forRootAsync` `imports`.
-   */
-  guards?: Type<CanActivate>[];
-}
+export type TasksEndpointOptions =
+  | {
+      /** Path the task endpoint is mounted at. Defaults to `internal/tasks`. */
+      route?: string;
+      /**
+       * Guards that decide who may call the task endpoint. `[]` runs no check in the app.
+       * Their dependencies must be global or come from `forRootAsync` `imports`.
+       */
+      guards: Type<CanActivate>[];
+    }
+  | {
+      /** Mount no endpoint, for an app that only dispatches or uses its own controller. */
+      route: false;
+      guards?: never;
+    };
 
 export const {
   ConfigurableModuleClass,
   MODULE_OPTIONS_TOKEN: TASKS_MODULE_OPTIONS,
   OPTIONS_TYPE,
   ASYNC_OPTIONS_TYPE,
-} = new ConfigurableModuleBuilder<TasksModuleOptions>()
-  .setClassMethodName('forRoot')
-  .setExtras<TasksModuleExtras>({ route: 'internal/tasks' }, (definition) => definition)
-  .build();
+} = new ConfigurableModuleBuilder<TasksModuleOptions>().setClassMethodName('forRoot').build();

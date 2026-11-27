@@ -19,13 +19,11 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
-import { OAuth2Client } from 'google-auth-library';
 import request from 'supertest';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import {
   defineTask,
-  OidcGuard,
   TaskDispatcher,
   TaskProcessor,
   TaskRunner,
@@ -97,7 +95,7 @@ afterEach(async () => {
 
 describe('TasksModule', () => {
   it('runs a discovered processor and answers 200', async () => {
-    const app = await boot(TasksModule.forRoot(baseOptions));
+    const app = await boot(TasksModule.forRoot({ ...baseOptions, guards: [] }));
 
     const response = await request(app.getHttpServer())
       .post('/internal/tasks/emails/send')
@@ -109,7 +107,7 @@ describe('TasksModule', () => {
   });
 
   it('answers 500 so Cloud Tasks retries a failure', async () => {
-    const app = await boot(TasksModule.forRoot(baseOptions));
+    const app = await boot(TasksModule.forRoot({ ...baseOptions, guards: [] }));
 
     const response = await request(app.getHttpServer())
       .post('/internal/tasks/emails/send')
@@ -120,7 +118,7 @@ describe('TasksModule', () => {
   });
 
   it('answers 200 once the task is given up on', async () => {
-    const app = await boot(TasksModule.forRoot(baseOptions));
+    const app = await boot(TasksModule.forRoot({ ...baseOptions, guards: [] }));
 
     const response = await request(app.getHttpServer())
       .post('/internal/tasks/emails/send')
@@ -132,7 +130,7 @@ describe('TasksModule', () => {
   });
 
   it('answers 200 to poison messages so they are not retried', async () => {
-    const app = await boot(TasksModule.forRoot(baseOptions));
+    const app = await boot(TasksModule.forRoot({ ...baseOptions, guards: [] }));
     const server = app.getHttpServer();
 
     const unknown = await request(server).post('/internal/tasks/emails/nope').send({});
@@ -147,7 +145,7 @@ describe('TasksModule', () => {
   });
 
   it('mounts the endpoint at a custom route', async () => {
-    const app = await boot(TasksModule.forRoot({ ...baseOptions, route: 'jobs' }));
+    const app = await boot(TasksModule.forRoot({ ...baseOptions, route: 'jobs', guards: [] }));
 
     const response = await request(app.getHttpServer())
       .post('/jobs/emails/send')
@@ -170,7 +168,7 @@ describe('TasksModule', () => {
   });
 
   it('supports forRootAsync', async () => {
-    const app = await boot(TasksModule.forRootAsync({ useFactory: () => baseOptions }));
+    const app = await boot(TasksModule.forRootAsync({ useFactory: () => baseOptions, guards: [] }));
 
     const response = await request(app.getHttpServer())
       .post('/internal/tasks/emails/send')
@@ -179,83 +177,16 @@ describe('TasksModule', () => {
     expect(response.status).toBe(200);
   });
 
-  it('fails at startup when a processor uses an unconfigured queue', async () => {
-    await expect(boot(TasksModule.forRoot({ ...baseOptions, queues: {} }))).rejects.toThrow(
-      /queue "emails"/,
-    );
+  it('throws a clear error when guards are missing at runtime', () => {
+    expect(() =>
+      TasksModule.forRoot({ ...baseOptions } as Parameters<typeof TasksModule.forRoot>[0]),
+    ).toThrow(/needs `guards`/);
   });
 
-  describe('OIDC', () => {
-    const serviceAccountEmail = 'tasks@proj.iam.gserviceaccount.com';
-    const oidcOptions: TasksModuleOptions = {
-      ...baseOptions,
-      auth: { oidc: { serviceAccountEmail } },
-    };
-
-    function bootWithVerifier(claims: object | Error) {
-      const verifyIdToken = vi.fn(() =>
-        claims instanceof Error
-          ? Promise.reject(claims)
-          : Promise.resolve({ getPayload: () => claims }),
-      );
-      return {
-        verifyIdToken,
-        app: boot(TasksModule.forRoot(oidcOptions), (builder) => {
-          builder.overrideProvider(OAuth2Client).useValue({ verifyIdToken });
-        }),
-      };
-    }
-
-    const send = (app: INestApplication, token?: string) => {
-      const req = request(app.getHttpServer()).post('/internal/tasks/emails/send');
-      return (token ? req.set('Authorization', `Bearer ${token}`) : req).send({
-        to: 'a@example.com',
-      });
-    };
-
-    it('accepts a valid token from the configured service account', async () => {
-      const { app, verifyIdToken } = bootWithVerifier({
-        email: serviceAccountEmail,
-        email_verified: true,
-      });
-
-      const response = await send(await app, 'good');
-
-      expect(response.status).toBe(200);
-      expect(verifyIdToken).toHaveBeenCalledWith({
-        idToken: 'good',
-        audience: 'https://worker.example/internal/tasks',
-      });
-    });
-
-    it('rejects a request without a token', async () => {
-      const { app } = bootWithVerifier({ email: serviceAccountEmail, email_verified: true });
-
-      expect((await send(await app)).status).toBe(401);
-      expect(processed).toEqual([]);
-    });
-
-    it('rejects a token that fails verification', async () => {
-      const { app } = bootWithVerifier(new Error('Wrong recipient'));
-
-      expect((await send(await app, 'bad')).status).toBe(401);
-    });
-
-    it('rejects a valid token from another service account', async () => {
-      const { app } = bootWithVerifier({
-        email: 'intruder@x.iam.gserviceaccount.com',
-        email_verified: true,
-      });
-
-      expect((await send(await app, 'other')).status).toBe(401);
-      expect(processed).toEqual([]);
-    });
-
-    it('rejects an unverified email', async () => {
-      const { app } = bootWithVerifier({ email: serviceAccountEmail, email_verified: false });
-
-      expect((await send(await app, 'unverified')).status).toBe(401);
-    });
+  it('fails at startup when a processor uses an unconfigured queue', async () => {
+    await expect(
+      boot(TasksModule.forRoot({ ...baseOptions, queues: {}, guards: [] })),
+    ).rejects.toThrow(/queue "emails"/);
   });
 });
 
@@ -277,7 +208,7 @@ class SharedSecretGuard implements CanActivate {
   }
 }
 
-describe('custom guards', () => {
+describe('guards', () => {
   const oidcOptions: TasksModuleOptions = {
     ...baseOptions,
     auth: { oidc: { serviceAccountEmail: 'tasks@proj.iam.gserviceaccount.com' } },
@@ -288,7 +219,7 @@ describe('custom guards', () => {
     return (secret ? req.set('X-Secret', secret) : req).send({ to: 'a@example.com' });
   };
 
-  it('replaces the built-in OIDC guard, with dependencies from forRootAsync imports', async () => {
+  it('protects the endpoint, with dependencies from forRootAsync imports', async () => {
     const app = await boot(
       TasksModule.forRootAsync({
         imports: [SecretModule],
@@ -304,16 +235,23 @@ describe('custom guards', () => {
     expect(processed).toEqual([{ to: 'a@example.com' }]);
   });
 
-  it('can be combined with the built-in OIDC guard', async () => {
+  it('requires every guard to pass', async () => {
+    @Injectable()
+    class DenyAll implements CanActivate {
+      canActivate(): boolean {
+        return false;
+      }
+    }
     const app = await boot(
       TasksModule.forRootAsync({
         imports: [SecretModule],
         useFactory: () => oidcOptions,
-        guards: [OidcGuard, SharedSecretGuard],
+        guards: [SharedSecretGuard, DenyAll],
       }),
     );
 
-    expect((await send(app, 's3cret')).status).toBe(401);
+    expect((await send(app, 's3cret')).status).toBe(403);
+    expect(processed).toEqual([]);
   });
 
   it('runs no check in the app with an empty list, while dispatch still signs', async () => {

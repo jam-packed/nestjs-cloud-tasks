@@ -6,7 +6,6 @@ export type {
   TaskOptions,
   TaskPayload,
 } from './define-task.js';
-export { OidcGuard } from './oidc.guard.js';
 export { parsePayload, PayloadValidationError } from './payload-schema.js';
 export type {
   InferPayload,
@@ -21,6 +20,7 @@ export type { TaskContext } from './task-processor.js';
 export { TaskRunner } from './task-runner.js';
 export type { TaskHeaders, TaskOutcome } from './task-runner.js';
 export { TasksModule } from './tasks.module.js';
+export type { TasksEndpointOptions } from './tasks.module-definition.js';
 export type {
   OidcAuthOptions,
   PoisonReason,

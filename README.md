@@ -45,13 +45,14 @@ import { TasksModule } from '@jam-packed/nestjs-cloud-tasks';
       workerUrl: 'https://worker-abc123.a.run.app/internal/tasks',
       auth: { oidc: { serviceAccountEmail: 'tasks@my-project.iam.gserviceaccount.com' } },
       queues: { emails: { maxRetries: 8 } },
+      guards: [TasksAuthGuard],
     }),
   ],
 })
 export class AppModule {}
 ```
 
-The module is global, so `TaskDispatcher` can be injected anywhere. It mounts the task endpoint at `POST /internal/tasks/:queue/:taskName`.
+The module is global, so `TaskDispatcher` can be injected anywhere. It mounts the task endpoint at `POST /internal/tasks/:queue/:taskName`, protected by the guards you pass. The package doesn't decide who may call your endpoint: see [Authentication](#authentication) for how to write `TasksAuthGuard`, including an example that verifies Cloud Tasks' OIDC token.
 
 ### 2. Define a task
 
@@ -124,15 +125,15 @@ export class SignupService {
 
 When Cloud Tasks calls the endpoint, the payload is validated and passed to `process()`:
 
-| What happens                                                       | Response | Cloud Tasks              |
-| ------------------------------------------------------------------ | -------- | ------------------------ |
-| `process()` succeeds                                               | 200      | done                     |
-| `process()` throws, `shouldRetry()` allows it and retries are left | 500      | retries with backoff     |
-| `process()` throws, and no retries are left or it isn't retryable  | 200      | done, after `dead()` ran |
-| `dead()` throws                                                    | 500      | retries the whole task   |
-| No processor for the queue and task name                           | 200      | done (poison message)    |
-| Payload fails validation                                           | 200      | done (poison message)    |
-| Missing or invalid OIDC token                                      | 401      | retries                  |
+| What happens                                                       | Response   | Cloud Tasks              |
+| ------------------------------------------------------------------ | ---------- | ------------------------ |
+| `process()` succeeds                                               | 200        | done                     |
+| `process()` throws, `shouldRetry()` allows it and retries are left | 500        | retries with backoff     |
+| `process()` throws, and no retries are left or it isn't retryable  | 200        | done, after `dead()` ran |
+| `dead()` throws                                                    | 500        | retries the whole task   |
+| No processor for the queue and task name                           | 200        | done (poison message)    |
+| Payload fails validation                                           | 200        | done (poison message)    |
+| Rejected by a guard                                                | 401 or 403 | retries                  |
 
 Retries are counted with Cloud Tasks' `X-CloudTasks-TaskRetryCount` header. `maxRetries: 8` means up to 9 attempts. The count includes attempts that never reached your app (for example during an outage), so an outage longer than your retry window ends in `dead()`.
 
@@ -244,28 +245,27 @@ TasksModule.forRoot({
     oidc: {
       serviceAccountEmail: 'tasks@my-project.iam.gserviceaccount.com',
       audience: 'https://worker-abc123.a.run.app', // optional, defaults to workerUrl
-      allowedCallers: ['tasks@my-project.iam.gserviceaccount.com'], // optional, defaults to [serviceAccountEmail]
     },
   },
   queues: { emails: { maxRetries: 8 } },
   hooks: { onRetry, onDead, onPoison, runInContext }, // optional
   client: new CloudTasksClient(), // optional
-  route: 'internal/tasks', // optional; false mounts no endpoint
-  guards: [MyTasksGuard], // optional; replaces the built-in OIDC check
+  route: 'internal/tasks', // optional
+  guards: [TasksAuthGuard], // required unless route is false
 });
 ```
 
-| Option      | Description                                                                                                                                                                   |
-| ----------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `projectId` | GCP project of the queues.                                                                                                                                                    |
-| `location`  | Region of the queues, e.g. `europe-west2`.                                                                                                                                    |
-| `workerUrl` | Full URL of the task endpoint on the service that processes tasks, **including any global prefix** (e.g. `/v1`). Tasks are sent to `${workerUrl}/${task.queue}/${task.name}`. |
-| `auth`      | `{ oidc }` signs dispatched tasks with an OIDC token, which the built-in guard verifies. `false` does neither (emulator only).                                                |
-| `queues`    | `maxRetries` for every queue this app processes. Startup fails if a processor's queue is missing. An app that only dispatches can leave it out.                               |
-| `hooks`     | Lifecycle hooks; see [Recipes](#recipes). A hook that throws is logged and doesn't change the outcome.                                                                        |
-| `client`    | A `CloudTasksClient` to use instead of the default, e.g. for the emulator or custom credentials.                                                                              |
-| `route`     | Where the endpoint is mounted. Must match the path in `workerUrl`, after any global prefix. `false` mounts nothing, for an app that only dispatches.                          |
-| `guards`    | Guards for the task endpoint, replacing the built-in `OidcGuard`. See [Authentication](#authentication).                                                                      |
+| Option      | Description                                                                                                                                                                                                                          |
+| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `projectId` | GCP project of the queues.                                                                                                                                                                                                           |
+| `location`  | Region of the queues, e.g. `europe-west2`.                                                                                                                                                                                           |
+| `workerUrl` | Full URL of the task endpoint on the service that processes tasks, **including any global prefix** (e.g. `/v1`). Tasks are sent to `${workerUrl}/${task.queue}/${task.name}`.                                                        |
+| `auth`      | `{ oidc }` signs dispatched tasks with a Google OIDC token for `serviceAccountEmail`, with `audience` defaulting to `workerUrl`. `false` sends unsigned tasks (emulator only).                                                       |
+| `queues`    | `maxRetries` for every queue this app processes. Startup fails if a processor's queue is missing. An app that only dispatches can leave it out.                                                                                      |
+| `hooks`     | Lifecycle hooks; see [Recipes](#recipes). A hook that throws is logged and doesn't change the outcome.                                                                                                                               |
+| `client`    | A `CloudTasksClient` to use instead of the default, e.g. for the emulator or custom credentials.                                                                                                                                     |
+| `route`     | Where the endpoint is mounted, `internal/tasks` by default. Must match the path in `workerUrl`, after any global prefix. `false` mounts nothing, for an app that only dispatches or uses [its own controller](#your-own-controller). |
+| `guards`    | **Required** when the endpoint is mounted: the Nest guards that decide who may call it. `[]` runs no check in the app. See [Authentication](#authentication).                                                                        |
 
 Use `forRootAsync` to build options from other providers:
 
@@ -280,38 +280,73 @@ TasksModule.forRootAsync({
     auth: { oidc: { serviceAccountEmail: config.getOrThrow('TASKS_SERVICE_ACCOUNT') } },
     queues: { emails: { maxRetries: 8 } },
   }),
+  guards: [TasksAuthGuard],
 });
 ```
 
 ### Authentication
 
-Signing and verifying are configured separately.
+Signing and verifying are configured separately, and the package only does the signing.
 
 **Signing:** with `auth.oidc`, `dispatch()` attaches a Google-signed OIDC token for `serviceAccountEmail` to every task.
 
-**Verifying:** by default, the endpoint runs the built-in `OidcGuard`. It checks the token's signature and audience, and that its email is verified and in `allowedCallers`. Use `guards` to change this:
+**Verifying:** who may call the endpoint is up to you, so `guards` is required whenever the endpoint is mounted. Pass any Nest guards:
 
 ```ts
-// Your own guard instead of the built-in one
-TasksModule.forRootAsync({
-  imports: [AuthModule],
-  inject: [ConfigService],
-  useFactory: (config: ConfigService) => ({ /* ... */ }),
-  guards: [MyTasksGuard],
-});
-
-// The built-in check plus your own
-guards: [OidcGuard, MyTasksGuard],
-
-// No check in the app, e.g. when Cloud Run IAM already verifies the token
-guards: [],
+guards: [TasksAuthGuard], // your own check
+guards: [TasksAuthGuard, AuditGuard], // several, all of which must pass
+guards: [], // no check in the app; see below for when that's safe
 ```
 
-- Guards are Nest guards resolved through dependency injection. Their dependencies must be global or come from the modules in `forRootAsync`'s `imports`. For full control over the path, guards and interceptors, mount your own controller instead (see [Recipes](#your-own-controller)).
-- Use `guards: []` only when nothing but Cloud Tasks can reach the endpoint: a Cloud Run service that requires authentication and only grants `roles/run.invoker` to the tasks service account. Anyone with invoker access can then run any task.
+Guards are resolved through dependency injection, so they can inject your services. Their dependencies must be global or come from the modules in `forRootAsync`'s `imports`. For full control over the path, guards and interceptors, mount your own controller instead (see [Recipes](#your-own-controller)).
+
+Common ways to protect the endpoint:
+
+- **Verify the OIDC token in the app**, as in the example below.
+- **Let the platform do it:** a Cloud Run service that requires authentication and only grants `roles/run.invoker` to the tasks service account. `guards: []` is safe only in this case, where nothing but Cloud Tasks can reach the endpoint. Anyone given invoker access can run any task.
+- **Something else your infrastructure already uses**, such as IAP, an API gateway, or a shared secret header for the emulator.
+
+#### Example: verifying Cloud Tasks' OIDC token
+
+This is a starting point to adapt, not part of the package. It uses `google-auth-library`:
+
+```ts
+import { CanActivate, ExecutionContext, Injectable, UnauthorizedException } from '@nestjs/common';
+import { OAuth2Client } from 'google-auth-library';
+
+const AUDIENCE = process.env.WORKER_URL!; // the token's audience: workerUrl, unless you set auth.oidc.audience
+const ALLOWED_CALLERS = [process.env.TASKS_SERVICE_ACCOUNT!];
+
+@Injectable()
+export class TasksAuthGuard implements CanActivate {
+  private readonly client = new OAuth2Client();
+
+  async canActivate(context: ExecutionContext): Promise<boolean> {
+    const { authorization } = context.switchToHttp().getRequest().headers;
+    const token = /^Bearer (.+)$/.exec(authorization ?? '')?.[1];
+    if (!token) throw new UnauthorizedException();
+
+    const ticket = await this.client
+      .verifyIdToken({ idToken: token, audience: AUDIENCE })
+      .catch(() => {
+        throw new UnauthorizedException();
+      });
+    const claims = ticket.getPayload();
+    if (!claims?.email_verified || !ALLOWED_CALLERS.includes(claims.email ?? '')) {
+      throw new UnauthorizedException();
+    }
+    return true;
+  }
+}
+```
+
+Whatever you write, check all three: the token's **signature**, its **audience** (otherwise a Google token issued for any other service is accepted), and that the caller is a **service account you allow** with a verified email. A guard that rejects a request makes Cloud Tasks retry it, so with the [recommended queue settings](#queue-settings) a misconfigured guard delays tasks rather than losing them.
+
+Other points:
+
 - If the Cloud Run service itself requires authentication, set `audience` to the service URL or a custom audience configured on the service, so Cloud Run's own check accepts the token.
 - Global guards (`APP_GUARD`) also run on the task endpoint. If yours expects a user session, make it skip the task route.
-- Producer and worker must use the same `workerUrl` and `audience`.
+- Producer and worker must agree on `workerUrl` and `audience`.
 
 ### Separate producer and worker services
 
