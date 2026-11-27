@@ -28,27 +28,27 @@ export class TaskRunner {
 
   async run(
     queue: string,
-    taskName: string,
+    task: string,
     body: unknown,
     headers: TaskHeaders,
   ): Promise<TaskOutcome> {
     const context = contextFromHeaders(headers);
-    const registration = this.registry.get(queue, taskName);
+    const registration = this.registry.get(queue, task);
     if (!registration) {
-      return this.poison('unknown-task', queue, taskName, body, context, undefined);
+      return this.poison('unknown-task', queue, task, body, context, undefined);
     }
 
     let payload: unknown;
     try {
-      payload = await parsePayload(registration.task.payload, body);
+      payload = await parsePayload(registration.config.payload, body);
     } catch (error) {
       if (error instanceof PayloadValidationError) {
-        return this.poison('invalid-payload', queue, taskName, body, context, error);
+        return this.poison('invalid-payload', queue, task, body, context, error);
       }
       throw error;
     }
 
-    const execution: TaskExecution = { task: registration.task, payload, context };
+    const execution: TaskExecution = { queue, task, payload, context };
     try {
       await this.inContext(execution, () => registration.processor.process(payload, context));
       return 'completed';
@@ -58,7 +58,7 @@ export class TaskRunner {
   }
 
   private async handleFailure(
-    { task, processor, maxRetries }: TaskRegistration,
+    { queue, task, processor, maxRetries }: TaskRegistration,
     execution: TaskExecution,
     error: unknown,
   ): Promise<TaskOutcome> {
@@ -68,17 +68,17 @@ export class TaskRunner {
 
     if (retryable && context.retryCount < maxRetries) {
       this.logger.warn(
-        `Task ${task.queue}/${task.name} (${context.taskId ?? 'no id'}) failed on attempt ${String(attempt)} of ${String(maxRetries + 1)}, retrying: ${messageOf(error)}`,
+        `Task ${queue}/${task} (${context.taskId ?? 'no id'}) failed on attempt ${String(attempt)} of ${String(maxRetries + 1)}, retrying: ${messageOf(error)}`,
       );
       await this.notify('onRetry', () => this.hooks.onRetry?.({ ...execution, error }));
       return 'retry';
     }
 
     this.logger.error(
-      `Giving up on task ${task.queue}/${task.name} (${context.taskId ?? 'no id'}) after ${String(attempt)} attempt(s)${retryable ? '' : ' (not retryable)'}: ${messageOf(error)}`,
+      `Giving up on task ${queue}/${task} (${context.taskId ?? 'no id'}) after ${String(attempt)} attempt(s)${retryable ? '' : ' (not retryable)'}: ${messageOf(error)}`,
       error instanceof Error ? error.stack : undefined,
     );
-    await this.inContext(execution, () => processor.dead(execution.payload, error, context));
+    await this.inContext(execution, () => processor.onDead(execution.payload, error, context));
     await this.notify('onDead', () => this.hooks.onDead?.({ ...execution, error }));
     return 'dead';
   }
@@ -86,16 +86,16 @@ export class TaskRunner {
   private async poison(
     reason: PoisonReason,
     queue: string,
-    taskName: string,
+    task: string,
     body: unknown,
     context: TaskContext,
     error: unknown,
   ): Promise<TaskOutcome> {
     this.logger.error(
-      `Dropping poison message for task ${queue}/${taskName} (${context.taskId ?? 'no id'}): ${reason}${error ? `: ${messageOf(error)}` : ''}`,
+      `Dropping poison message for task ${queue}/${task} (${context.taskId ?? 'no id'}): ${reason}${error ? `: ${messageOf(error)}` : ''}`,
     );
     await this.notify('onPoison', () =>
-      this.hooks.onPoison?.({ reason, queue, taskName, body, error, context }),
+      this.hooks.onPoison?.({ reason, queue, task, body, error, context }),
     );
     return 'poison';
   }
@@ -123,7 +123,6 @@ export class TaskRunner {
 function contextFromHeaders(headers: TaskHeaders): TaskContext {
   return {
     taskId: header(headers, 'x-cloudtasks-taskname'),
-    queueName: header(headers, 'x-cloudtasks-queuename'),
     retryCount: Number(header(headers, 'x-cloudtasks-taskretrycount') ?? 0),
     executionCount: Number(header(headers, 'x-cloudtasks-taskexecutioncount') ?? 0),
   };

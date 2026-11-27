@@ -32,10 +32,43 @@ Requires Node 22+, NestJS 11 or 12, and `@google-cloud/tasks` 6 or 7. Install yo
 
 ## Quick start
 
-### 1. Register the module
+### 1. Define your tasks
+
+All tasks live in one registry, grouped by queue:
+
+```ts
+// tasks.ts
+import { defineTasks } from '@jam-packed/nestjs-cloud-tasks';
+import { z } from 'zod';
+
+export const tasks = defineTasks({
+  emails: {
+    welcome: { payload: z.object({ userId: z.uuid(), locale: z.string().default('en') }) },
+    'password-reset': { payload: z.object({ userId: z.uuid() }) },
+  },
+  reports: {
+    generate: { payload: z.object({ reportId: z.uuid() }), dispatchDeadlineSeconds: 1800 },
+  },
+});
+
+type AppTasks = typeof tasks;
+
+declare module '@jam-packed/nestjs-cloud-tasks' {
+  interface TaskRegistry extends AppTasks {}
+}
+```
+
+- The top-level keys are Cloud Tasks queue IDs. The keys inside are task names, which are scoped to their queue: `welcome` on `emails` and `welcome` on `sms` are different tasks.
+- Both become part of the URL, so queue IDs use letters, digits and `-`, and task names also allow `.` and `_`.
+- The `declare module` block registers the tasks with the package's types. From then on, `dispatch()`, `@TaskProcessor()` and `TaskPayload` only accept queue and task names from the registry, and type each payload from its schema.
+
+Because the queue is part of a task's URL, moving a task to another queue needs care: tasks already waiting in the old queue still call the old URL, and are dropped as poison messages once its processor has moved. Let the old queue empty before deploying the move.
+
+### 2. Register the module
 
 ```ts
 import { TasksModule } from '@jam-packed/nestjs-cloud-tasks';
+import { tasks } from './tasks';
 
 @Module({
   imports: [
@@ -44,7 +77,8 @@ import { TasksModule } from '@jam-packed/nestjs-cloud-tasks';
       location: 'europe-west2',
       workerUrl: 'https://worker-abc123.a.run.app/internal/tasks',
       auth: { oidc: { serviceAccountEmail: 'tasks@my-project.iam.gserviceaccount.com' } },
-      queues: { emails: { maxRetries: 8 } },
+      tasks,
+      queues: { emails: { maxRetries: 8 }, reports: { maxRetries: 3 } },
       guards: [TasksAuthGuard],
     }),
   ],
@@ -52,42 +86,25 @@ import { TasksModule } from '@jam-packed/nestjs-cloud-tasks';
 export class AppModule {}
 ```
 
-The module is global, so `TaskDispatcher` can be injected anywhere. It mounts the task endpoint at `POST /internal/tasks/:queue/:taskName`, protected by the guards you pass. The package doesn't decide who may call your endpoint: see [Authentication](#authentication) for how to write `TasksAuthGuard`, including an example that verifies Cloud Tasks' OIDC token.
-
-### 2. Define a task
-
-```ts
-import { defineTask } from '@jam-packed/nestjs-cloud-tasks';
-import { z } from 'zod';
-
-export const SendWelcomeEmail = defineTask({
-  queue: 'emails',
-  name: 'welcome',
-  payload: z.object({ userId: z.uuid(), locale: z.string().default('en') }),
-});
-```
-
-`queue` is the Cloud Tasks queue ID. `name` identifies the task within its queue: `welcome` on `emails` and `welcome` on `sms` are different tasks. Both become part of the URL, so names use letters, digits, `.`, `_` and `-`.
-
-Because the queue is part of a task's URL, moving a task to another queue needs care: tasks already waiting in the old queue still call the old URL, and are dropped as poison messages once its processor has moved. Let the old queue empty before deploying the move.
+The module is global, so `TaskDispatcher` can be injected anywhere. It mounts the task endpoint at `POST /internal/tasks/:queue/:task`, protected by the guards you pass. The package doesn't decide who may call your endpoint: see [Authentication](#authentication) for how to write `TasksAuthGuard`, including an example that verifies Cloud Tasks' OIDC token.
 
 ### 3. Write a processor
 
 ```ts
 import { TaskProcessor, type TaskPayload } from '@jam-packed/nestjs-cloud-tasks';
 
-type Payload = TaskPayload<typeof SendWelcomeEmail>;
+type Payload = TaskPayload<'emails', 'welcome'>;
 
 @Injectable()
-@TaskProcessor(SendWelcomeEmail)
-export class SendWelcomeEmailProcessor implements TaskProcessor<typeof SendWelcomeEmail> {
+@TaskProcessor('emails', 'welcome')
+export class SendWelcomeEmailProcessor implements TaskProcessor<'emails', 'welcome'> {
   constructor(private readonly mailer: Mailer) {}
 
   async process({ userId, locale }: Payload) {
     await this.mailer.sendWelcome(userId, locale);
   }
 
-  async dead({ userId }: Payload, error: unknown) {
+  async onDead({ userId }: Payload, error: unknown) {
     await this.mailer.recordFailure(userId, error);
   }
 }
@@ -103,7 +120,7 @@ Register it as a provider in any module, like any other service:
 export class EmailModule {}
 ```
 
-There's nothing else to wire up: at startup, `TasksModule` finds every provider marked with `@TaskProcessor` across the app and routes its task to it. The module only has to be imported somewhere in the app, and the processor must use the default (singleton) scope.
+There's nothing else to wire up: at startup, `TasksModule` finds every provider marked with `@TaskProcessor` across the app and routes its task to it. The module only has to be imported somewhere in the app, and the processor must use the default (singleton) scope. Startup fails if a processor names a task that isn't in the registry, or if two processors handle the same task.
 
 ### 4. Dispatch it
 
@@ -114,83 +131,103 @@ export class SignupService {
 
   async signUp(user: User) {
     // ...
-    await this.tasks.dispatch(SendWelcomeEmail, { userId: user.id });
+    await this.tasks.dispatch('emails', 'welcome', { userId: user.id });
   }
 }
 ```
 
 `dispatch()` takes the schema's _input_ type (so `locale` is optional here) and `process()` receives its _output_, with defaults and transforms applied.
 
+As the number of tasks grows, a small service per area that wraps the dispatcher keeps call sites readable:
+
+```ts
+@Injectable()
+export class EmailTaskQueue {
+  constructor(private readonly tasks: TaskDispatcher) {}
+
+  enqueueWelcome(userId: string) {
+    return this.tasks.dispatch('emails', 'welcome', { userId });
+  }
+}
+```
+
 ## How a task runs
 
 When Cloud Tasks calls the endpoint, the payload is validated and passed to `process()`:
 
-| What happens                                                       | Response   | Cloud Tasks              |
-| ------------------------------------------------------------------ | ---------- | ------------------------ |
-| `process()` succeeds                                               | 200        | done                     |
-| `process()` throws, `shouldRetry()` allows it and retries are left | 500        | retries with backoff     |
-| `process()` throws, and no retries are left or it isn't retryable  | 200        | done, after `dead()` ran |
-| `dead()` throws                                                    | 500        | retries the whole task   |
-| No processor for the queue and task name                           | 200        | done (poison message)    |
-| Payload fails validation                                           | 200        | done (poison message)    |
-| Rejected by a guard                                                | 401 or 403 | retries                  |
+| What happens                                                       | Response   | Cloud Tasks                |
+| ------------------------------------------------------------------ | ---------- | -------------------------- |
+| `process()` succeeds                                               | 200        | done                       |
+| `process()` throws, `shouldRetry()` allows it and retries are left | 500        | retries with backoff       |
+| `process()` throws, and no retries are left or it isn't retryable  | 200        | done, after `onDead()` ran |
+| `onDead()` throws                                                  | 500        | retries the whole task     |
+| No processor for the queue and task name                           | 200        | done (poison message)      |
+| Payload fails validation                                           | 200        | done (poison message)      |
+| Rejected by a guard                                                | 401 or 403 | retries                    |
 
-Retries are counted with Cloud Tasks' `X-CloudTasks-TaskRetryCount` header. `maxRetries: 8` means up to 9 attempts. The count includes attempts that never reached your app (for example during an outage), so an outage longer than your retry window ends in `dead()`.
+Retries are counted with Cloud Tasks' `X-CloudTasks-TaskRetryCount` header. `maxRetries: 8` means up to 9 attempts. The count includes attempts that never reached your app (for example during an outage), so an outage longer than your retry window ends in `onDead()`.
 
-**Processors must be safe to run more than once.** Cloud Tasks delivers at least once, so the same task can occasionally arrive twice, even after succeeding. `dead()` must be safe to repeat too.
+**Processors must be safe to run more than once.** Cloud Tasks delivers at least once, so the same task can occasionally arrive twice, even after succeeding. `onDead()` must be safe to repeat too.
 
 ## Payload validation
 
-The core has no validator dependency. `payload` accepts:
+The core has no validator dependency. Each task's `payload` accepts:
 
 **Any Standard Schema library**: Zod, Valibot, ArkType, Effect Schema and others.
 
 ```ts
 import * as v from 'valibot';
 
-export const SendWelcomeEmail = defineTask({
-  queue: 'emails',
-  name: 'welcome',
-  payload: v.object({ userId: v.pipe(v.string(), v.uuid()) }),
+export const tasks = defineTasks({
+  emails: {
+    welcome: { payload: v.object({ userId: v.pipe(v.string(), v.uuid()) }) },
+  },
 });
 ```
 
 **A parser function**: anything that takes `unknown` and returns the payload or throws. This covers validators that don't implement Standard Schema, such as `class-validator`:
 
 ```ts
-import { plainToInstance } from 'class-transformer';
+import { plainToInstance, type ClassConstructor } from 'class-transformer';
 import { validateOrReject } from 'class-validator';
 
-export const SendWelcomeEmail = defineTask({
-  queue: 'emails',
-  name: 'welcome',
-  payload: async (input) => {
-    const dto = plainToInstance(SendWelcomeEmailDto, input);
-    await validateOrReject(dto, { whitelist: true, forbidNonWhitelisted: true });
-    return dto;
+const fromClass =
+  <T extends object>(dto: ClassConstructor<T>) =>
+  async (input: unknown) => {
+    const instance = plainToInstance(dto, input);
+    await validateOrReject(instance, { whitelist: true, forbidNonWhitelisted: true });
+    return instance;
+  };
+
+export const tasks = defineTasks({
+  emails: {
+    welcome: { payload: fromClass(SendWelcomeEmailDto) },
   },
 });
 ```
 
-**Nothing**: the type comes from the generic and isn't checked at runtime. Not recommended: a malformed payload then fails inside `process()` and is retried until it's given up on, instead of being dropped straight away.
+**`unchecked<T>()`**: the payload is typed as `T` but not checked at runtime. Not recommended: a malformed payload then fails inside `process()` and is retried until it's given up on, instead of being dropped straight away.
 
 ```ts
-export const SendWelcomeEmail = defineTask<{ userId: string }>({
-  queue: 'emails',
-  name: 'welcome',
+import { unchecked } from '@jam-packed/nestjs-cloud-tasks';
+
+export const tasks = defineTasks({
+  emails: {
+    welcome: { payload: unchecked<{ userId: string }>() },
+  },
 });
 ```
 
 ## Handling failures
 
 - **`shouldRetry(error, context)`** is optional and defaults to retrying everything. Return `false` only for errors you know are permanent, such as a record that no longer exists. Unknown errors should stay retryable.
-- **`dead(payload, error, context)`** runs once a task is given up on. Use it to record the failure somewhere people will see it, such as a status column, a failure table or an alert. It's the only place a final failure is reported to your code.
-- **Poison messages** (no processor for the queue and task name, or a payload that fails validation) are logged at error level, passed to the `onPoison` hook, and acknowledged so they don't loop. `dead()` is not called, since there's no valid payload to give it.
+- **`onDead(payload, error, context)`** runs once a task is given up on. Use it to record the failure somewhere people will see it, such as a status column, a failure table or an alert. It's the only place a final failure is reported to your code.
+- **Poison messages** (no processor for the queue and task name, or a payload that fails validation) are logged at error level, passed to the `onPoison` hook, and acknowledged so they don't loop. `onDead()` is not called, since there's no valid payload to give it.
 
 ```ts
-@TaskProcessor(SyncInvoice)
-export class SyncInvoiceProcessor implements TaskProcessor<typeof SyncInvoice> {
-  async process({ invoiceId }: TaskPayload<typeof SyncInvoice>) {
+@TaskProcessor('accounting', 'sync-invoice')
+export class SyncInvoiceProcessor implements TaskProcessor<'accounting', 'sync-invoice'> {
+  async process({ invoiceId }: TaskPayload<'accounting', 'sync-invoice'>) {
     const invoice = await this.invoices.find(invoiceId);
     if (!invoice) throw new InvoiceNotFoundError(invoiceId);
     await this.accounting.sync(invoice);
@@ -200,7 +237,7 @@ export class SyncInvoiceProcessor implements TaskProcessor<typeof SyncInvoice> {
     return !(error instanceof InvoiceNotFoundError);
   }
 
-  async dead({ invoiceId }: TaskPayload<typeof SyncInvoice>, error: unknown) {
+  async onDead({ invoiceId }: TaskPayload<'accounting', 'sync-invoice'>, error: unknown) {
     await this.invoices.markSyncFailed(invoiceId, String(error));
   }
 }
@@ -208,12 +245,12 @@ export class SyncInvoiceProcessor implements TaskProcessor<typeof SyncInvoice> {
 
 Avoid catching errors in `process()` just to log them: that turns a failure into a success and the task is never retried or reported.
 
-Each method also receives a `TaskContext`: `{ taskId, queueName, retryCount, executionCount }`.
+Each method also receives a `TaskContext`: `{ taskId, retryCount, executionCount }`.
 
 ## Dispatch options
 
 ```ts
-await tasks.dispatch(SendWelcomeEmail, payload, {
+await tasks.dispatch('emails', 'welcome', payload, {
   delaySeconds: 300,
   dedupeKey: `welcome:${user.id}`,
 });
@@ -222,15 +259,17 @@ await tasks.dispatch(SendWelcomeEmail, payload, {
 - **`delaySeconds`**: run the task no earlier than this many seconds from now.
 - **`dedupeKey`**: create the task at most once for this key. A repeat returns `{ created: false }` instead of throwing. Cloud Tasks reserves the key for about 24 hours (sometimes longer) after the task is created or has run, so don't use a key that should be dispatchable again within that time.
 
-Per-task settings go on the definition:
+Per-task settings go in the registry, next to the payload:
 
 ```ts
-export const GenerateReport = defineTask({
-  queue: 'reports',
-  name: 'generate',
-  payload: ReportSchema,
-  maxRetries: 3, // overrides the queue's maxRetries
-  dispatchDeadlineSeconds: 1800, // see "Timeouts" below
+export const tasks = defineTasks({
+  reports: {
+    generate: {
+      payload: ReportSchema,
+      maxRetries: 3, // overrides the queue's maxRetries
+      dispatchDeadlineSeconds: 1800, // see "Timeouts" below
+    },
+  },
 });
 ```
 
@@ -248,6 +287,7 @@ TasksModule.forRoot({
     },
   },
   queues: { emails: { maxRetries: 8 } },
+  tasks, // from defineTasks
   hooks: { onRetry, onDead, onPoison, runInContext }, // optional
   client: new CloudTasksClient(), // optional
   route: 'internal/tasks', // optional
@@ -259,8 +299,9 @@ TasksModule.forRoot({
 | ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `projectId` | GCP project of the queues.                                                                                                                                                                                                           |
 | `location`  | Region of the queues, e.g. `europe-west2`.                                                                                                                                                                                           |
-| `workerUrl` | Full URL of the task endpoint on the service that processes tasks, **including any global prefix** (e.g. `/v1`). Tasks are sent to `${workerUrl}/${task.queue}/${task.name}`.                                                        |
+| `workerUrl` | Full URL of the task endpoint on the service that processes tasks, **including any global prefix** (e.g. `/v1`). Tasks are sent to `${workerUrl}/${queue}/${task}`.                                                                  |
 | `auth`      | `{ oidc }` signs dispatched tasks with a Google OIDC token for `serviceAccountEmail`, with `audience` defaulting to `workerUrl`. `false` sends unsigned tasks (emulator only).                                                       |
+| `tasks`     | The registry from `defineTasks`. Every app that dispatches or processes tasks passes the same one.                                                                                                                                   |
 | `queues`    | `maxRetries` for every queue this app processes. Startup fails if a processor's queue is missing. An app that only dispatches can leave it out.                                                                                      |
 | `hooks`     | Lifecycle hooks; see [Recipes](#recipes). A hook that throws is logged and doesn't change the outcome.                                                                                                                               |
 | `client`    | A `CloudTasksClient` to use instead of the default, e.g. for the emulator or custom credentials.                                                                                                                                     |
@@ -278,6 +319,7 @@ TasksModule.forRootAsync({
     location: config.getOrThrow('TASKS_LOCATION'),
     workerUrl: config.getOrThrow('WORKER_URL'),
     auth: { oidc: { serviceAccountEmail: config.getOrThrow('TASKS_SERVICE_ACCOUNT') } },
+    tasks,
     queues: { emails: { maxRetries: 8 } },
   }),
   guards: [TasksAuthGuard],
@@ -377,7 +419,7 @@ resource "google_cloud_tasks_queue" "emails" {
 }
 ```
 
-Why `max_attempts = -1`: Cloud Tasks stops retrying only when **both** `max_attempts` and `max_retry_duration` are reached, and a task it gives up on simply disappears, without `dead()` ever running. Leaving the limit to the app means every task ends in either success or `dead()`. `max_backoff` caps the wait between attempts, so retries keep happening during long outages.
+Why `max_attempts = -1`: Cloud Tasks stops retrying only when **both** `max_attempts` and `max_retry_duration` are reached, and a task it gives up on simply disappears, without `onDead()` ever running. Leaving the limit to the app means every task ends in either success or `onDead()`. `max_backoff` caps the wait between attempts, so retries keep happening during long outages.
 
 ### Permissions
 
@@ -399,16 +441,15 @@ Every final failure and poison message is logged at error level by the `Tasks` l
 
 ```ts
 hooks: {
-  onRetry: ({ task }) => metrics.increment('tasks.retry', { queue: task.queue, task: task.name }),
-  onDead: ({ task }) => metrics.increment('tasks.dead', { queue: task.queue, task: task.name }),
-  onPoison: ({ queue, taskName, reason }) =>
-    metrics.increment('tasks.poison', { queue, task: taskName, reason }),
+  onRetry: ({ queue, task }) => metrics.increment('tasks.retry', { queue, task }),
+  onDead: ({ queue, task }) => metrics.increment('tasks.dead', { queue, task }),
+  onPoison: ({ queue, task, reason }) => metrics.increment('tasks.poison', { queue, task, reason }),
 },
 ```
 
 ### Multi-tenant context
 
-`runInContext` wraps `process()` and `dead()`, so request-scoped context can be set up from the payload. With [nestjs-cls](https://papooch.github.io/nestjs-cls/), for example to drive Postgres row-level security:
+`runInContext` wraps `process()` and `onDead()`, so request-scoped context can be set up from the payload. With [nestjs-cls](https://papooch.github.io/nestjs-cls/), for example to drive Postgres row-level security:
 
 ```ts
 TasksModule.forRootAsync({
@@ -461,15 +502,15 @@ import { TaskRunner, type TaskHeaders } from '@jam-packed/nestjs-cloud-tasks';
 export class TasksController {
   constructor(private readonly runner: TaskRunner) {}
 
-  @Post(':queue/:taskName')
+  @Post(':queue/:task')
   @HttpCode(200)
   async handle(
     @Param('queue') queue: string,
-    @Param('taskName') taskName: string,
+    @Param('task') task: string,
     @Body() body: unknown,
     @Headers() headers: TaskHeaders,
   ) {
-    const outcome = await this.runner.run(queue, taskName, body, headers);
+    const outcome = await this.runner.run(queue, task, body, headers);
     if (outcome === 'retry') {
       // Use 500: Cloud Tasks slows the whole queue down on 503 and 429.
       throw new InternalServerErrorException();
@@ -479,24 +520,24 @@ export class TasksController {
 }
 ```
 
-The URL must still be `${workerUrl}/${task.queue}/${task.name}`.
+The URL must still be `${workerUrl}/${queue}/${task}`.
 
 ### Testing processors
 
-Processors are plain classes, so unit-test `process()`, `shouldRetry()` and `dead()` directly. To test the full flow through validation and retries, inject `TaskRunner` and call `run(queue, taskName, body, headers)`, which returns `'completed' | 'retry' | 'dead' | 'poison'`.
+Processors are plain classes, so unit-test `process()`, `shouldRetry()` and `onDead()` directly. To test the full flow through validation and retries, inject `TaskRunner` and call `run(queue, task, body, headers)`, which returns `'completed' | 'retry' | 'dead' | 'poison'`.
 
 ## Coming from BullMQ
 
-| `@nestjs/bullmq`                     | This package                                      |
-| ------------------------------------ | ------------------------------------------------- |
-| `BullModule.forRoot({ connection })` | `TasksModule.forRoot({ projectId, location, … })` |
-| `BullModule.registerQueue({ name })` | A Cloud Tasks queue, plus `queues.{name}`         |
-| `@Processor('queue')` + `WorkerHost` | `@TaskProcessor(task)` + `TaskProcessor<T>`       |
-| `queue.add(name, data, { delay })`   | `dispatch(task, payload, { delaySeconds })`       |
-| `jobId` for de-duplication           | `dedupeKey`                                       |
-| `attempts`, `backoff`                | `maxRetries`, plus the queue's `retry_config`     |
-| `@OnWorkerEvent('failed')`           | `dead()`, `onDead`                                |
-| Redis                                | Nothing                                           |
+| `@nestjs/bullmq`                     | This package                                          |
+| ------------------------------------ | ----------------------------------------------------- |
+| `BullModule.forRoot({ connection })` | `TasksModule.forRoot({ projectId, location, … })`     |
+| `BullModule.registerQueue({ name })` | A Cloud Tasks queue, plus `queues.{name}`             |
+| `@Processor('queue')` + `WorkerHost` | `@TaskProcessor(queue, task)` + `TaskProcessor<Q, T>` |
+| `queue.add(name, data, { delay })`   | `dispatch(queue, task, payload, { delaySeconds })`    |
+| `jobId` for de-duplication           | `dedupeKey`                                           |
+| `attempts`, `backoff`                | `maxRetries`, plus the queue's `retry_config`         |
+| `@OnWorkerEvent('failed')`           | `onDead()` on the processor, the `onDead` hook        |
+| Redis                                | Nothing                                               |
 
 There's no equivalent of repeatable jobs or flows. Use Cloud Scheduler for schedules.
 

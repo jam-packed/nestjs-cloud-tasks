@@ -1,9 +1,9 @@
 import { createHash } from 'node:crypto';
 import type { CloudTasksClient } from '@google-cloud/tasks';
 import { Inject, Injectable } from '@nestjs/common';
-import type { AnyTaskDefinition, TaskInput } from './define-task.js';
 import { CLOUD_TASKS_CLIENT, TASKS_MODULE_OPTIONS } from './tasks.module-definition.js';
 import type { TasksModuleOptions } from './tasks.options.js';
+import type { QueueName, QueueTasks, TaskInput, TaskName } from './tasks.js';
 
 export interface DispatchOptions {
   delaySeconds?: number;
@@ -25,30 +25,35 @@ export class TaskDispatcher {
     @Inject(CLOUD_TASKS_CLIENT) private readonly client: CloudTasksClient,
   ) {}
 
-  async dispatch<T extends AnyTaskDefinition>(
+  async dispatch<Q extends QueueName, T extends TaskName<Q>>(
+    queue: Q,
     task: T,
-    payload: TaskInput<T>,
+    payload: TaskInput<Q, T>,
     options: DispatchOptions = {},
   ): Promise<DispatchResult> {
     const { projectId, location, workerUrl, auth } = this.options;
-    const queuePath = `projects/${projectId}/locations/${location}/queues/${task.queue}`;
+    const config = (this.options.tasks as QueueTasks)[queue]?.[task];
+    if (!config) {
+      throw new Error(`Cannot dispatch ${queue}/${task}: it isn't in the task registry.`);
+    }
+    const queuePath = `projects/${projectId}/locations/${location}/queues/${queue}`;
 
     try {
       await this.client.createTask({
         parent: queuePath,
         task: {
           ...(options.dedupeKey !== undefined && {
-            name: `${queuePath}/tasks/${taskId(task.name, options.dedupeKey)}`,
+            name: `${queuePath}/tasks/${taskId(task, options.dedupeKey)}`,
           }),
           ...(options.delaySeconds !== undefined && {
             scheduleTime: { seconds: Math.floor(Date.now() / 1000) + options.delaySeconds },
           }),
-          ...(task.dispatchDeadlineSeconds !== undefined && {
-            dispatchDeadline: { seconds: task.dispatchDeadlineSeconds },
+          ...(config.dispatchDeadlineSeconds !== undefined && {
+            dispatchDeadline: { seconds: config.dispatchDeadlineSeconds },
           }),
           httpRequest: {
             httpMethod: 'POST',
-            url: `${workerUrl.replace(/\/+$/, '')}/${task.queue}/${task.name}`,
+            url: `${workerUrl.replace(/\/+$/, '')}/${queue}/${task}`,
             headers: { 'Content-Type': 'application/json' },
             body: Buffer.from(JSON.stringify(payload)),
             ...(auth && {

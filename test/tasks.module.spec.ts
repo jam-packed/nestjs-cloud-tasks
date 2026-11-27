@@ -21,9 +21,7 @@ import {
 import { Test } from '@nestjs/testing';
 import request from 'supertest';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import { z } from 'zod';
 import {
-  defineTask,
   TaskDispatcher,
   TaskProcessor,
   TaskRunner,
@@ -32,26 +30,21 @@ import {
   type TaskPayload,
   type TasksModuleOptions,
 } from '../src/index.js';
+import { tasks } from './fixtures/tasks.js';
 
-const SendEmail = defineTask({
-  queue: 'emails',
-  name: 'send',
-  payload: z.object({ to: z.email() }),
-});
-
-const processed: TaskPayload<typeof SendEmail>[] = [];
+const processed: TaskPayload<'emails', 'send'>[] = [];
 
 @Injectable()
-@TaskProcessor(SendEmail)
-class SendEmailProcessor implements TaskProcessor<typeof SendEmail> {
-  process(payload: TaskPayload<typeof SendEmail>): void {
+@TaskProcessor('emails', 'send')
+class SendEmailProcessor implements TaskProcessor<'emails', 'send'> {
+  process(payload: TaskPayload<'emails', 'send'>): void {
     if (payload.to === 'fail@example.com') {
       throw new Error('SMTP down');
     }
     processed.push(payload);
   }
 
-  dead(): void {}
+  onDead(): void {}
 }
 
 @Module({ providers: [SendEmailProcessor] })
@@ -62,6 +55,7 @@ const baseOptions: TasksModuleOptions = {
   location: 'europe-west2',
   workerUrl: 'https://worker.example/internal/tasks',
   auth: false,
+  tasks,
   queues: { emails: { maxRetries: 3 } },
   client: { createTask: vi.fn() } as unknown as CloudTasksClient,
 };
@@ -103,7 +97,7 @@ describe('TasksModule', () => {
 
     expect(response.status).toBe(200);
     expect(response.body).toEqual({ outcome: 'completed' });
-    expect(processed).toEqual([{ to: 'a@example.com' }]);
+    expect(processed).toEqual([{ to: 'a@example.com', retries: 0 }]);
   });
 
   it('answers 500 so Cloud Tasks retries a failure', async () => {
@@ -163,7 +157,7 @@ describe('TasksModule', () => {
 
     expect(response.status).toBe(404);
     await expect(
-      app.get(TaskDispatcher).dispatch(SendEmail, { to: 'a@example.com' }),
+      app.get(TaskDispatcher).dispatch('emails', 'send', { to: 'a@example.com' }),
     ).resolves.toEqual({ created: true });
   });
 
@@ -181,6 +175,18 @@ describe('TasksModule', () => {
     expect(() =>
       TasksModule.forRoot({ ...baseOptions } as Parameters<typeof TasksModule.forRoot>[0]),
     ).toThrow(/needs `guards`/);
+  });
+
+  it('fails at startup when a processor is for a task not in the registry', async () => {
+    await expect(
+      boot(
+        TasksModule.forRoot({
+          ...baseOptions,
+          tasks: { ...tasks, emails: {} } as unknown as typeof tasks,
+          guards: [],
+        }),
+      ),
+    ).rejects.toThrow(/emails\/send, which isn't in the task registry/);
   });
 
   it('fails at startup when a processor uses an unconfigured queue', async () => {
@@ -232,7 +238,7 @@ describe('guards', () => {
     expect((await send(app, 'wrong')).status).toBe(403);
     expect(processed).toEqual([]);
     expect((await send(app, 's3cret')).status).toBe(200);
-    expect(processed).toEqual([{ to: 'a@example.com' }]);
+    expect(processed).toEqual([{ to: 'a@example.com', retries: 0 }]);
   });
 
   it('requires every guard to pass', async () => {
@@ -265,7 +271,7 @@ describe('guards', () => {
     );
 
     expect((await send(app)).status).toBe(200);
-    await app.get(TaskDispatcher).dispatch(SendEmail, { to: 'a@example.com' });
+    await app.get(TaskDispatcher).dispatch('emails', 'send', { to: 'a@example.com' });
     expect(createTask).toHaveBeenCalledWith(
       expect.objectContaining({
         task: expect.objectContaining({
@@ -282,15 +288,15 @@ describe('a custom controller calling TaskRunner', () => {
   class JobsController {
     constructor(@Inject(TaskRunner) private readonly runner: TaskRunner) {}
 
-    @Post(':queue/:taskName')
+    @Post(':queue/:task')
     @HttpCode(200)
     async handle(
       @Param('queue') queue: string,
-      @Param('taskName') taskName: string,
+      @Param('task') task: string,
       @Body() body: unknown,
       @Headers() headers: TaskHeaders,
     ) {
-      const outcome = await this.runner.run(queue, taskName, body, headers);
+      const outcome = await this.runner.run(queue, task, body, headers);
       if (outcome === 'retry') {
         throw new InternalServerErrorException();
       }

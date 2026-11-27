@@ -1,36 +1,38 @@
 import { Logger } from '@nestjs/common';
 import type { DiscoveryService } from '@nestjs/core';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
-import { z } from 'zod';
 import {
-  defineTask,
   PayloadValidationError,
   TaskRunner,
-  type AnyTaskDefinition,
-  type QueueOptions,
   type TaskHooks,
-  type TaskProcessor,
   type TasksModuleOptions,
 } from '../src/index.js';
+import type { AnyTaskProcessor } from '../src/task-processor.js';
 import { TaskRegistry } from '../src/task-registry.js';
-
-const SendEmail = defineTask({
-  queue: 'emails',
-  name: 'send',
-  payload: z.object({ to: z.email(), retries: z.number().default(0) }),
-});
+import { tasks } from './fixtures/tasks.js';
 
 const headers = (retryCount: number) => ({
   'x-cloudtasks-taskname': 'abc123',
-  'x-cloudtasks-queuename': 'emails',
   'x-cloudtasks-taskretrycount': String(retryCount),
   'x-cloudtasks-taskexecutioncount': String(retryCount),
 });
 
-function fakeProcessor(overrides: Partial<TaskProcessor<AnyTaskDefinition>> = {}) {
+function fakeProcessor(overrides: Partial<AnyTaskProcessor> = {}) {
   return {
-    process: vi.fn<TaskProcessor<AnyTaskDefinition>['process']>(),
-    dead: vi.fn<TaskProcessor<AnyTaskDefinition>['dead']>(),
+    process: vi.fn<AnyTaskProcessor['process']>(),
+    onDead: vi.fn<AnyTaskProcessor['onDead']>(),
+    ...overrides,
+  };
+}
+
+function moduleOptions(overrides: Partial<TasksModuleOptions> = {}): TasksModuleOptions {
+  return {
+    projectId: 'p',
+    location: 'l',
+    workerUrl: 'https://worker.example/internal/tasks',
+    auth: false,
+    tasks,
+    queues: { emails: { maxRetries: 2 }, sms: { maxRetries: 2 } },
     ...overrides,
   };
 }
@@ -38,22 +40,11 @@ function fakeProcessor(overrides: Partial<TaskProcessor<AnyTaskDefinition>> = {}
 function setup({
   processor = fakeProcessor(),
   hooks = {},
-  task = SendEmail,
-}: {
-  processor?: TaskProcessor<AnyTaskDefinition>;
-  hooks?: TaskHooks;
-  task?: AnyTaskDefinition;
-} = {}) {
-  const options: TasksModuleOptions = {
-    projectId: 'p',
-    location: 'l',
-    workerUrl: 'https://worker.example/internal/tasks',
-    auth: false,
-    queues: { emails: { maxRetries: 2 } },
-    hooks,
-  };
+  task = 'send',
+}: { processor?: AnyTaskProcessor; hooks?: TaskHooks; task?: string } = {}) {
+  const options = moduleOptions({ hooks });
   const registry = new TaskRegistry(options, {} as DiscoveryService);
-  registry.register(task, processor);
+  registry.register('emails', task, processor);
   return { runner: new TaskRunner(options, registry), processor };
 }
 
@@ -70,7 +61,7 @@ describe('TaskRunner', () => {
     );
     expect(processor.process).toHaveBeenCalledWith(
       { to: 'a@b.co', retries: 0 },
-      { taskId: 'abc123', queueName: 'emails', retryCount: 1, executionCount: 1 },
+      { taskId: 'abc123', retryCount: 1, executionCount: 1 },
     );
   });
 
@@ -81,7 +72,6 @@ describe('TaskRunner', () => {
 
     expect(processor.process).toHaveBeenCalledWith(expect.anything(), {
       taskId: undefined,
-      queueName: undefined,
       retryCount: 0,
       executionCount: 0,
     });
@@ -100,11 +90,13 @@ describe('TaskRunner', () => {
       await expect(runner.run('emails', 'send', { to: 'a@b.co' }, headers(1))).resolves.toBe(
         'retry',
       );
-      expect(processor.dead).not.toHaveBeenCalled();
-      expect(onRetry).toHaveBeenCalledWith(expect.objectContaining({ error, task: SendEmail }));
+      expect(processor.onDead).not.toHaveBeenCalled();
+      expect(onRetry).toHaveBeenCalledWith(
+        expect.objectContaining({ error, queue: 'emails', task: 'send' }),
+      );
     });
 
-    it('calls dead once retries are used up', async () => {
+    it('calls onDead once retries are used up', async () => {
       const onDead = vi.fn();
       const { runner, processor } = setup({
         processor: fakeProcessor({ process: () => Promise.reject(error) }),
@@ -114,7 +106,7 @@ describe('TaskRunner', () => {
       await expect(runner.run('emails', 'send', { to: 'a@b.co' }, headers(2))).resolves.toBe(
         'dead',
       );
-      expect(processor.dead).toHaveBeenCalledWith(
+      expect(processor.onDead).toHaveBeenCalledWith(
         { to: 'a@b.co', retries: 0 },
         error,
         expect.objectContaining({ retryCount: 2 }),
@@ -122,7 +114,7 @@ describe('TaskRunner', () => {
       expect(onDead).toHaveBeenCalledWith(expect.objectContaining({ error }));
     });
 
-    it('calls dead straight away when shouldRetry returns false', async () => {
+    it('calls onDead straight away when shouldRetry returns false', async () => {
       const shouldRetry = vi.fn(() => false);
       const { runner, processor } = setup({
         processor: fakeProcessor({ process: () => Promise.reject(error), shouldRetry }),
@@ -132,29 +124,29 @@ describe('TaskRunner', () => {
         'dead',
       );
       expect(shouldRetry).toHaveBeenCalledWith(error, expect.objectContaining({ retryCount: 0 }));
-      expect(processor.dead).toHaveBeenCalled();
+      expect(processor.onDead).toHaveBeenCalled();
     });
 
-    it('uses the task maxRetries over the queue setting', async () => {
+    it("uses the task's maxRetries over the queue setting", async () => {
       const { runner } = setup({
-        task: { ...SendEmail, maxRetries: 5 },
+        task: 'send-patiently',
         processor: fakeProcessor({ process: () => Promise.reject(error) }),
       });
 
-      await expect(runner.run('emails', 'send', { to: 'a@b.co' }, headers(4))).resolves.toBe(
-        'retry',
-      );
-      await expect(runner.run('emails', 'send', { to: 'a@b.co' }, headers(5))).resolves.toBe(
-        'dead',
-      );
+      await expect(
+        runner.run('emails', 'send-patiently', { to: 'a@b.co' }, headers(4)),
+      ).resolves.toBe('retry');
+      await expect(
+        runner.run('emails', 'send-patiently', { to: 'a@b.co' }, headers(5)),
+      ).resolves.toBe('dead');
     });
 
-    it('rejects when dead itself throws, so the task is retried', async () => {
+    it('rejects when onDead itself throws, so the task is retried', async () => {
       const deadError = new Error('DB down');
       const { runner } = setup({
         processor: fakeProcessor({
           process: () => Promise.reject(error),
-          dead: () => Promise.reject(deadError),
+          onDead: () => Promise.reject(deadError),
         }),
       });
 
@@ -173,8 +165,14 @@ describe('TaskRunner', () => {
         'poison',
       );
       expect(onPoison).toHaveBeenCalledWith(
-        expect.objectContaining({ reason: 'unknown-task', queue: 'emails', taskName: 'unknown' }),
+        expect.objectContaining({ reason: 'unknown-task', queue: 'emails', task: 'unknown' }),
       );
+    });
+
+    it('drops a known task name sent on another queue', async () => {
+      const { runner } = setup();
+
+      await expect(runner.run('sms', 'send', { to: 'a@b.co' }, headers(0))).resolves.toBe('poison');
     });
 
     it('drops a payload that fails its schema without calling process', async () => {
@@ -195,26 +193,17 @@ describe('TaskRunner', () => {
     });
 
     it('drops a payload rejected by a parser function', async () => {
-      const task = defineTask({
-        queue: 'emails',
-        name: 'send',
-        payload: () => {
-          throw new Error('bad');
-        },
-      });
-      const { runner, processor } = setup({ task: task });
+      const { runner, processor } = setup({ task: 'strict' });
 
-      await expect(runner.run('emails', 'send', {}, headers(0))).resolves.toBe('poison');
+      await expect(runner.run('emails', 'strict', {}, headers(0))).resolves.toBe('poison');
       expect(processor.process).not.toHaveBeenCalled();
     });
   });
 
-  it('passes the body through when the task has no schema', async () => {
-    const { runner, processor } = setup({
-      task: defineTask({ queue: 'emails', name: 'send' }),
-    });
+  it('passes the body through for an unchecked payload', async () => {
+    const { runner, processor } = setup({ task: 'raw' });
 
-    await runner.run('emails', 'send', { anything: 1 }, headers(0));
+    await runner.run('emails', 'raw', { anything: 1 }, headers(0));
 
     expect(processor.process).toHaveBeenCalledWith({ anything: 1 }, expect.anything());
   });
@@ -231,7 +220,7 @@ describe('TaskRunner', () => {
     await expect(runner.run('emails', 'unknown', {}, headers(0))).resolves.toBe('poison');
   });
 
-  it('runs process and dead inside runInContext', async () => {
+  it('runs process and onDead inside runInContext', async () => {
     const calls: string[] = [];
     const { runner } = setup({
       processor: fakeProcessor({
@@ -239,8 +228,8 @@ describe('TaskRunner', () => {
           calls.push('process');
           throw new Error('fail');
         },
-        dead: () => {
-          calls.push('dead');
+        onDead: () => {
+          calls.push('onDead');
         },
       }),
       hooks: {
@@ -255,41 +244,22 @@ describe('TaskRunner', () => {
 
     await runner.run('emails', 'send', { to: 'a@b.co' }, headers(2));
 
-    expect(calls).toEqual(['enter a@b.co', 'process', 'enter a@b.co', 'dead', 'exit']);
+    expect(calls).toEqual(['enter a@b.co', 'process', 'enter a@b.co', 'onDead', 'exit']);
   });
 });
 
 describe('TaskRegistry', () => {
-  const options = (queues: Record<string, QueueOptions>): TasksModuleOptions => ({
-    projectId: 'p',
-    location: 'l',
-    workerUrl: 'https://worker.example',
-    auth: false,
-    queues,
-  });
+  const registry = (overrides: Partial<TasksModuleOptions> = {}) =>
+    new TaskRegistry(moduleOptions(overrides), {} as DiscoveryService);
 
-  it('rejects a second processor for the same task', () => {
-    const registry = new TaskRegistry(
-      options({ emails: { maxRetries: 1 } }),
-      {} as DiscoveryService,
-    );
-    registry.register(SendEmail, fakeProcessor());
-
-    expect(() => {
-      registry.register(SendEmail, fakeProcessor());
-    }).toThrow(/more than one processor/);
-  });
-
-  it('allows the same task name on different queues', async () => {
-    const registry = new TaskRegistry(
-      options({ emails: { maxRetries: 1 }, sms: { maxRetries: 1 } }),
-      {} as DiscoveryService,
-    );
+  it('routes the same task name on different queues to different processors', async () => {
+    const options = moduleOptions();
+    const tasksRegistry = new TaskRegistry(options, {} as DiscoveryService);
     const emailProcessor = fakeProcessor();
     const smsProcessor = fakeProcessor();
-    registry.register(defineTask({ queue: 'emails', name: 'send' }), emailProcessor);
-    registry.register(defineTask({ queue: 'sms', name: 'send' }), smsProcessor);
-    const runner = new TaskRunner(options({}), registry);
+    tasksRegistry.register('emails', 'send', emailProcessor);
+    tasksRegistry.register('sms', 'send', smsProcessor);
+    const runner = new TaskRunner(options, tasksRegistry);
 
     await runner.run('sms', 'send', { to: '+44' }, headers(0));
 
@@ -297,11 +267,24 @@ describe('TaskRegistry', () => {
     expect(emailProcessor.process).not.toHaveBeenCalled();
   });
 
-  it('rejects a task whose queue is not configured', () => {
-    const registry = new TaskRegistry(options({}), {} as DiscoveryService);
+  it('rejects a processor for a task that is not in the registry', () => {
+    expect(() => {
+      registry().register('emails', 'nope', fakeProcessor());
+    }).toThrow(/emails\/nope, which isn't in the task registry/);
+  });
+
+  it('rejects a second processor for the same task', () => {
+    const tasksRegistry = registry();
+    tasksRegistry.register('emails', 'send', fakeProcessor());
 
     expect(() => {
-      registry.register(SendEmail, fakeProcessor());
+      tasksRegistry.register('emails', 'send', fakeProcessor());
+    }).toThrow(/more than one processor/);
+  });
+
+  it('rejects a task whose queue is not configured', () => {
+    expect(() => {
+      registry({ queues: {} }).register('emails', 'send', fakeProcessor());
     }).toThrow(/queue "emails"/);
   });
 });

@@ -2,7 +2,7 @@ import * as v from 'valibot';
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import {
-  defineTask,
+  defineTasks,
   parsePayload,
   PayloadValidationError,
   type PayloadSchema,
@@ -69,12 +69,20 @@ describe('parsePayload', () => {
   });
 });
 
-describe('defineTask', () => {
+describe('defineTasks', () => {
+  const payload = z.object({});
+
+  it('returns the registry unchanged', () => {
+    const tasks = { emails: { send: { payload } } };
+
+    expect(defineTasks(tasks)).toBe(tasks);
+  });
+
   it.each(['emails/x', 'emails?x', ''])('rejects the task name %j', (name) => {
-    expect(() => defineTask({ queue: 'emails', name })).toThrow(/Invalid task name/);
+    expect(() => defineTasks({ emails: { [name]: { payload } } })).toThrow(/Invalid task name/);
   });
 
   it.each(['emails.v2', 'emails/x', ''])('rejects the queue %j', (queue) => {
-    expect(() => defineTask({ queue, name: 'send' })).toThrow(/Invalid queue/);
+    expect(() => defineTasks({ [queue]: { send: { payload } } })).toThrow(/Invalid queue/);
   });
 });

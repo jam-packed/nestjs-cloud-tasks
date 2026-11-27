@@ -1,29 +1,36 @@
 import { Inject, Injectable, type OnModuleInit } from '@nestjs/common';
 import { DiscoveryService } from '@nestjs/core';
-import type { AnyTaskDefinition } from './define-task.js';
-import { TaskProcessor } from './task-processor.js';
+import { type AnyTaskProcessor, TaskProcessorMetadata } from './task-processor.js';
 import { TASKS_MODULE_OPTIONS } from './tasks.module-definition.js';
-import type { TasksModuleOptions } from './tasks.options.js';
+import type { QueueOptions, TasksModuleOptions } from './tasks.options.js';
+import type { QueueTasks, TaskConfig } from './tasks.js';
 
 export interface TaskRegistration {
-  task: AnyTaskDefinition;
-  processor: TaskProcessor<AnyTaskDefinition>;
+  queue: string;
+  task: string;
+  config: TaskConfig;
+  processor: AnyTaskProcessor;
   maxRetries: number;
 }
 
 @Injectable()
 export class TaskRegistry implements OnModuleInit {
   private readonly registrations = new Map<string, TaskRegistration>();
+  private readonly tasks: QueueTasks;
 
   constructor(
     @Inject(TASKS_MODULE_OPTIONS) private readonly options: TasksModuleOptions,
     @Inject(DiscoveryService) private readonly discovery: DiscoveryService,
-  ) {}
+  ) {
+    this.tasks = options.tasks;
+  }
 
   onModuleInit(): void {
-    for (const wrapper of this.discovery.getProviders({ metadataKey: TaskProcessor.KEY })) {
-      const task = this.discovery.getMetadataByDecorator(TaskProcessor, wrapper);
-      if (!task) {
+    for (const wrapper of this.discovery.getProviders({
+      metadataKey: TaskProcessorMetadata.KEY,
+    })) {
+      const route = this.discovery.getMetadataByDecorator(TaskProcessorMetadata, wrapper);
+      if (!route) {
         continue;
       }
       if (!wrapper.isDependencyTreeStatic()) {
@@ -31,29 +38,30 @@ export class TaskRegistry implements OnModuleInit {
           `Task processor ${String(wrapper.name)} must be a singleton (default scope).`,
         );
       }
-      this.register(task, wrapper.instance as TaskProcessor<AnyTaskDefinition>);
+      this.register(route.queue, route.task, wrapper.instance as AnyTaskProcessor);
     }
   }
 
-  register(task: AnyTaskDefinition, processor: TaskProcessor<AnyTaskDefinition>): void {
-    const key = registrationKey(task.queue, task.name);
-    if (this.registrations.has(key)) {
-      throw new Error(`Task "${task.name}" on queue "${task.queue}" has more than one processor.`);
+  register(queue: string, task: string, processor: AnyTaskProcessor): void {
+    const key = `${queue}/${task}`;
+    const config = this.tasks[queue]?.[task];
+    if (!config) {
+      throw new Error(`A processor is registered for ${key}, which isn't in the task registry.`);
     }
-    const maxRetries = task.maxRetries ?? this.options.queues?.[task.queue]?.maxRetries;
+    if (this.registrations.has(key)) {
+      throw new Error(`Task ${key} has more than one processor.`);
+    }
+    const queues: Partial<Record<string, QueueOptions>> = this.options.queues ?? {};
+    const maxRetries = config.maxRetries ?? queues[queue]?.maxRetries;
     if (maxRetries === undefined) {
       throw new Error(
-        `Task "${task.name}" uses queue "${task.queue}", which isn't configured in TasksModule \`queues\`.`,
+        `Task ${key} uses queue "${queue}", which isn't configured in TasksModule \`queues\`.`,
       );
     }
-    this.registrations.set(key, { task, processor, maxRetries });
+    this.registrations.set(key, { queue, task, config, processor, maxRetries });
   }
 
-  get(queue: string, taskName: string): TaskRegistration | undefined {
-    return this.registrations.get(registrationKey(queue, taskName));
+  get(queue: string, task: string): TaskRegistration | undefined {
+    return this.registrations.get(`${queue}/${task}`);
   }
-}
-
-function registrationKey(queue: string, taskName: string): string {
-  return `${queue}/${taskName}`;
 }

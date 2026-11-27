@@ -1,9 +1,9 @@
 import type { CloudTasksClient } from '@google-cloud/tasks';
-import type { AnyTaskDefinition } from './define-task.js';
 import type { TaskContext } from './task-processor.js';
+import type { QueueName, QueueTasks, TaskRegistry } from './tasks.js';
 
 export interface QueueOptions {
-  /** Retries after the first attempt before the task is given up on and `dead()` is called. */
+  /** Retries after the first attempt before the task is given up on and `onDead()` is called. */
   maxRetries: number;
 }
 
@@ -15,7 +15,8 @@ export interface OidcAuthOptions {
 }
 
 export interface TaskExecution {
-  task: AnyTaskDefinition;
+  queue: string;
+  task: string;
   payload: unknown;
   context: TaskContext;
 }
@@ -29,14 +30,14 @@ export type PoisonReason = 'unknown-task' | 'invalid-payload';
 export interface TaskPoisonEvent {
   reason: PoisonReason;
   queue: string;
-  taskName: string;
+  task: string;
   body: unknown;
   error: unknown;
   context: TaskContext;
 }
 
 export interface TaskHooks {
-  /** Wraps `process()` and `dead()`, e.g. to set up request-scoped context such as a tenant. */
+  /** Wraps `process()` and `onDead()`, e.g. to set up request-scoped context such as a tenant. */
   runInContext?: <R>(run: () => Promise<R>, execution: TaskExecution) => Promise<R>;
   onRetry?: (event: TaskFailureEvent) => void | Promise<void>;
   onDead?: (event: TaskFailureEvent) => void | Promise<void>;
@@ -50,8 +51,10 @@ export interface TasksModuleOptions {
   workerUrl: string;
   /** Signs dispatched tasks with an OIDC token. `false` sends unsigned tasks, e.g. to the emulator. */
   auth: { oidc: OidcAuthOptions } | false;
+  /** The task registry from `defineTasks`. */
+  tasks: TaskRegistry & QueueTasks;
   /** Required for every queue this app processes tasks from. */
-  queues?: Record<string, QueueOptions>;
+  queues?: Partial<Record<QueueName, QueueOptions>>;
   hooks?: TaskHooks;
   /** Defaults to `new CloudTasksClient()`. Pass one to use the emulator or custom credentials. */
   client?: CloudTasksClient;
