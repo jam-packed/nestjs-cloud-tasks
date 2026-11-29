@@ -21,9 +21,9 @@ jobs:
       matrix:
         node: [22, 24]
     steps:
-      - uses: actions/checkout@v5
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v5
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
         with:
           node-version: ${{ matrix.node }}
           cache: pnpm
@@ -35,3 +35,30 @@ jobs:
       - run: pnpm build
       - run: pnpm check:exports
       - run: pnpm --filter './examples/*' build
+
+  integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: pnpm
+      - uses: actions/setup-go@v6
+        with:
+          go-version: stable
+          cache: false
+      - run: go install github.com/aertje/cloud-tasks-emulator@v1.2.0
+      - name: Start the Cloud Tasks emulator
+        run: |
+          nohup "$(go env GOPATH)/bin/cloud-tasks-emulator" -host 0.0.0.0 -port 8086 \
+            -openid-issuer http://localhost:8980 \
+            -queue projects/demo-project/locations/local/queues/integration \
+            > emulator.log 2>&1 &
+          timeout 30 bash -c 'until (echo > /dev/tcp/localhost/8086) 2>/dev/null; do sleep 1; done'
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm test:integration
+      - if: failure()
+        run: cat emulator.log

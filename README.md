@@ -2,7 +2,7 @@
 
 **Typed background jobs for NestJS on Cloud Run. Cloud Tasks does the queueing, so there's nothing else to run: no Redis, no database, no workers.**
 
-> **Status: early development.** The API may change before 1.0 and nothing is published yet.
+> **Status: 0.x.** The API may still change before 1.0. Breaking changes are listed in the [changelog](CHANGELOG.md).
 
 - **Nothing extra to run.** Cloud Tasks stores the jobs, retries them and enforces rate limits. This package adds types, validation and correct error handling on top.
 - **Typed task definitions.** Payload types come from your schema, so `dispatch()` and `process()` are typed without generics.
@@ -30,7 +30,7 @@ For a minimal app using the package, see [`examples/basic`](examples/basic) (a Z
 pnpm add @jam-packed/nestjs-cloud-tasks @google-cloud/tasks
 ```
 
-Requires Node 22+, NestJS 11 or 12, and `@google-cloud/tasks` 6 or 7. Install your validator of choice separately.
+Requires Node 22+, NestJS 12 and `@google-cloud/tasks` 7. Install your validator of choice separately.
 
 ## Quick start
 
@@ -221,6 +221,12 @@ export const SendWelcomeEmail = defineTask({
   payload: unchecked<{ userId: string }>(),
 });
 ```
+
+### Payloads are JSON
+
+A payload is sent with `JSON.stringify` and parsed back on the worker, so only JSON survives the trip: a `Date` arrives as an ISO string, and `undefined` fields, `Map`s and class instances lose their type. Write schemas for what arrives, e.g. `z.coerce.date()` rather than `z.date()`; otherwise the payload fails validation and is dropped as a poison message.
+
+Payloads are validated on the worker, not when you call `dispatch()`. The types catch most mistakes at compile time; anything else surfaces as a poison message on the worker.
 
 ## Handling failures
 
@@ -481,6 +487,17 @@ Cloud Tasks waits up to the task's dispatch deadline for a response: 10 minutes 
 - set `dispatchDeadlineSeconds` above the task's longest expected run time, and
 - set the Cloud Run request timeout at least as high as the longest dispatch deadline.
 
+### Payload size
+
+A task's body can be up to 1 MB, but NestJS (Express) accepts JSON bodies of only 100 KB by default. A larger task is rejected with `413` before it reaches the package, and with `max_attempts = -1` Cloud Tasks retries it indefinitely. Raise the limit on the worker to cover your largest payload:
+
+```ts
+const app = await NestFactory.create(AppModule);
+app.useBodyParser('json', { limit: '1mb' });
+```
+
+For anything bigger, store the data elsewhere (for example in Cloud Storage) and send a reference in the payload.
+
 ## Recipes
 
 ### Alerting
@@ -591,12 +608,15 @@ There's no equivalent of repeatable jobs or flows. Use Cloud Scheduler for sched
 
 ## Development
 
-```bash
-pnpm install
-pnpm test        # unit and type tests
-pnpm lint
-pnpm build
-```
+See [CONTRIBUTING.md](CONTRIBUTING.md).
+
+### Releasing
+
+1. Update the version in `package.json` and add its entry to `CHANGELOG.md`.
+2. Merge to `main`, then tag the commit: `git tag v0.1.0 && git push origin v0.1.0`.
+3. The Release workflow checks that the tag matches `package.json`, runs the checks and publishes to npm with provenance. It uses npm trusted publishing, so no npm token is stored: on npmjs.com, add this repository and `release.yml` as the package's trusted publisher.
+
+npm only accepts a trusted publisher for a package that already exists, so publish the first version by hand from a clean checkout of the tag (`pnpm install && pnpm build && npm publish`), then set up the trusted publisher for later releases.
 
 ## Licence
 
