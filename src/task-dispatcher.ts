@@ -49,7 +49,7 @@ export class TaskDispatcher {
             name: `${queuePath}/tasks/${taskId(task, options.dedupeKey)}`,
           }),
           ...(options.delaySeconds !== undefined && {
-            scheduleTime: { seconds: Math.floor(Date.now() / 1000) + options.delaySeconds },
+            scheduleTime: timestamp(Date.now() + options.delaySeconds * 1000),
           }),
           ...(config.dispatchDeadlineSeconds !== undefined && {
             dispatchDeadline: { seconds: config.dispatchDeadlineSeconds },
@@ -81,6 +81,10 @@ export class TaskDispatcher {
 // Hashing keeps any key within Cloud Tasks' ID charset and spreads IDs evenly, which Cloud Tasks recommends for throughput.
 function taskId(taskName: string, dedupeKey: string): string {
   return createHash('sha256').update(`${taskName}\0${dedupeKey}`).digest('hex');
+}
+
+function timestamp(ms: number): { seconds: number; nanos: number } {
+  return { seconds: Math.floor(ms / 1000), nanos: (ms % 1000) * 1_000_000 };
 }
 
 function isAlreadyExists(error: unknown): boolean {

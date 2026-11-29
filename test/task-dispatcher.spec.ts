@@ -70,14 +70,15 @@ describe('TaskDispatcher', () => {
     expect(sentTask(createTask).httpRequest).not.toHaveProperty('oidcToken');
   });
 
-  it('schedules a delayed task', async () => {
-    vi.useFakeTimers({ now: new Date('2026-01-01T00:00:00Z') });
+  it('schedules a delayed task exactly delaySeconds from now', async () => {
+    vi.useFakeTimers({ now: new Date('2026-01-01T00:00:00.750Z') });
     const { dispatcher, createTask } = setup();
 
     await dispatcher.dispatch('reports', 'generate', { id: 'r1' }, { delaySeconds: 90 });
 
     expect(sentTask(createTask).scheduleTime).toEqual({
       seconds: Date.parse('2026-01-01T00:01:30Z') / 1000,
+      nanos: 750_000_000,
     });
     vi.useRealTimers();
   });
