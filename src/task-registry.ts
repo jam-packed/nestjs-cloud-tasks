@@ -55,7 +55,7 @@ export class TaskRegistry implements OnModuleInit {
     const maxRetries = config.maxRetries ?? queues[queue]?.maxRetries;
     if (maxRetries === undefined) {
       throw new Error(
-        `Task ${key} uses queue "${queue}", which isn't configured in TasksModule \`queues\`.`,
+        `Task ${key} has no retry limit: set \`maxRetries\` for queue "${queue}" in TasksModule \`queues\`, or on the task.`,
       );
     }
     this.registrations.set(key, { queue, task, config, processor, maxRetries });

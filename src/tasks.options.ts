@@ -3,8 +3,15 @@ import type { TaskContext } from './task-processor.js';
 import type { QueueName, QueueTasks, TaskRegistry } from './tasks.js';
 
 export interface QueueOptions {
-  /** Retries after the first attempt before the task is given up on and `onDead()` is called. */
-  maxRetries: number;
+  /**
+   * Retries after the first attempt before the task is given up on and `onDead()` is called.
+   * Required for every queue this app processes, unless each of its tasks sets its own.
+   */
+  maxRetries?: number;
+  /** Task endpoint of the service that processes this queue. Defaults to the module's `workerUrl`. */
+  workerUrl?: string;
+  /** OIDC audience for this queue's tasks. Defaults to this queue's `workerUrl` when set, otherwise to `auth.oidc.audience`. */
+  audience?: string;
 }
 
 export interface OidcAuthOptions {
@@ -47,13 +54,13 @@ export interface TaskHooks {
 export interface TasksModuleOptions {
   projectId: string;
   location: string;
-  /** Full URL of the worker's task endpoint, including any global prefix, e.g. `https://worker.run.app/internal/tasks`. */
+  /** Default task endpoint URL, including any global prefix, e.g. `https://worker.run.app/internal/tasks`. A queue can override it. */
   workerUrl: string;
   /** Signs dispatched tasks with an OIDC token. `false` sends unsigned tasks, e.g. to the emulator. */
   auth: { oidc: OidcAuthOptions } | false;
   /** The task registry from `defineTasks`. */
   tasks: TaskRegistry & QueueTasks;
-  /** Required for every queue this app processes tasks from. */
+  /** Per-queue settings: `maxRetries` for queues this app processes, and where to send each queue's tasks. */
   queues?: Partial<Record<QueueName, QueueOptions>>;
   hooks?: TaskHooks;
   /** Defaults to `new CloudTasksClient()`. Pass one to use the emulator or custom credentials. */

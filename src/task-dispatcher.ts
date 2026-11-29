@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import type { CloudTasksClient } from '@google-cloud/tasks';
 import { Inject, Injectable } from '@nestjs/common';
 import { CLOUD_TASKS_CLIENT, TASKS_MODULE_OPTIONS } from './tasks.module-definition.js';
-import type { TasksModuleOptions } from './tasks.options.js';
+import type { QueueOptions, TasksModuleOptions } from './tasks.options.js';
 import type { QueueName, QueueTasks, TaskInput, TaskName } from './tasks.js';
 
 export interface DispatchOptions {
@@ -37,6 +37,9 @@ export class TaskDispatcher {
       throw new Error(`Cannot dispatch ${queue}/${task}: it isn't in the task registry.`);
     }
     const queuePath = `projects/${projectId}/locations/${location}/queues/${queue}`;
+    const queues: Partial<Record<string, QueueOptions>> = this.options.queues ?? {};
+    const queueOptions = queues[queue];
+    const url = queueOptions?.workerUrl ?? workerUrl;
 
     try {
       await this.client.createTask({
@@ -53,13 +56,17 @@ export class TaskDispatcher {
           }),
           httpRequest: {
             httpMethod: 'POST',
-            url: `${workerUrl.replace(/\/+$/, '')}/${queue}/${task}`,
+            url: `${url.replace(/\/+$/, '')}/${queue}/${task}`,
             headers: { 'Content-Type': 'application/json' },
             body: Buffer.from(JSON.stringify(payload)),
             ...(auth && {
               oidcToken: {
                 serviceAccountEmail: auth.oidc.serviceAccountEmail,
-                audience: auth.oidc.audience ?? workerUrl,
+                audience:
+                  queueOptions?.audience ??
+                  queueOptions?.workerUrl ??
+                  auth.oidc.audience ??
+                  workerUrl,
               },
             }),
           },

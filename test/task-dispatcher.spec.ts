@@ -137,4 +137,67 @@ describe('TaskDispatcher', () => {
     ).rejects.toThrow(/emails\/nope/);
     expect(createTask).not.toHaveBeenCalled();
   });
+
+  describe('per-queue worker URLs', () => {
+    it("sends a queue's tasks to its own workerUrl, with that URL as the audience", async () => {
+      const { dispatcher, createTask } = setup({
+        queues: { reports: { workerUrl: 'https://reports.example/internal/tasks' } },
+      });
+
+      await dispatcher.dispatch('reports', 'generate', { id: 'r1' });
+
+      expect(sentTask(createTask).httpRequest).toMatchObject({
+        url: 'https://reports.example/internal/tasks/reports/generate',
+        oidcToken: { audience: 'https://reports.example/internal/tasks' },
+      });
+    });
+
+    it("uses the queue's audience over its workerUrl", async () => {
+      const { dispatcher, createTask } = setup({
+        queues: {
+          reports: {
+            workerUrl: 'https://reports.example/internal/tasks',
+            audience: 'https://reports.example',
+          },
+        },
+      });
+
+      await dispatcher.dispatch('reports', 'generate', { id: 'r1' });
+
+      expect(sentTask(createTask).httpRequest).toMatchObject({
+        oidcToken: { audience: 'https://reports.example' },
+      });
+    });
+
+    it("prefers the queue's workerUrl over the module-wide audience", async () => {
+      const { dispatcher, createTask } = setup({
+        auth: { oidc: { serviceAccountEmail: 'sa@x', audience: 'https://worker.example' } },
+        queues: { reports: { workerUrl: 'https://reports.example/internal/tasks' } },
+      });
+
+      await dispatcher.dispatch('reports', 'generate', { id: 'r1' });
+      await dispatcher.dispatch('emails', 'send', { to: 'a@b.co' });
+
+      expect(sentTask(createTask, 0).httpRequest).toMatchObject({
+        oidcToken: { audience: 'https://reports.example/internal/tasks' },
+      });
+      expect(sentTask(createTask, 1).httpRequest).toMatchObject({
+        url: 'https://worker.example/internal/tasks/emails/send',
+        oidcToken: { audience: 'https://worker.example' },
+      });
+    });
+
+    it('falls back to the module-wide workerUrl for other queues', async () => {
+      const { dispatcher, createTask } = setup({
+        queues: { reports: { workerUrl: 'https://reports.example/internal/tasks' } },
+      });
+
+      await dispatcher.dispatch('emails', 'send', { to: 'a@b.co' });
+
+      expect(sentTask(createTask).httpRequest).toMatchObject({
+        url: 'https://worker.example/internal/tasks/emails/send',
+        oidcToken: { audience: 'https://worker.example/internal/tasks/' },
+      });
+    });
+  });
 });

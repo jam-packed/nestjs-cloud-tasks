@@ -285,6 +285,16 @@ describe('TaskRegistry', () => {
   it('rejects a task whose queue is not configured', () => {
     expect(() => {
       registry({ queues: {} }).register('emails', 'send', fakeProcessor());
-    }).toThrow(/queue "emails"/);
+    }).toThrow(/maxRetries` for queue "emails"/);
+  });
+
+  it('rejects a task whose queue only sets a workerUrl', () => {
+    expect(() => {
+      registry({ queues: { emails: { workerUrl: 'https://other.example/t' } } }).register(
+        'emails',
+        'send',
+        fakeProcessor(),
+      );
+    }).toThrow(/maxRetries` for queue "emails"/);
   });
 });
