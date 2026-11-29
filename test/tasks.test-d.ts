@@ -104,8 +104,53 @@ describe('processors', () => {
   });
 
   it('are registered with a task definition', () => {
-    TaskProcessor(SendEmail);
     // @ts-expect-error takes a definition, not a name
     TaskProcessor('emails');
+  });
+
+  it('need no implements clause: the decorator checks the class against the task', () => {
+    type Payload = TaskPayload<typeof SendEmail>;
+    class Mailer {
+      send() {}
+    }
+
+    @TaskProcessor(SendEmail)
+    class WithDependencies {
+      constructor(readonly mailer: Mailer) {}
+      process({ to }: Payload) {
+        return to;
+      }
+      onDead() {}
+    }
+
+    abstract class BaseProcessor {
+      onDead() {}
+    }
+
+    @TaskProcessor(SendEmail)
+    class InheritsOnDead extends BaseProcessor {
+      process(payload: Payload) {
+        return payload;
+      }
+    }
+
+    // @ts-expect-error onDead is missing
+    @TaskProcessor(SendEmail)
+    class MissingOnDead {
+      process(payload: Payload) {
+        return payload;
+      }
+    }
+
+    // @ts-expect-error the payload doesn't match the task's
+    @TaskProcessor(SendEmail)
+    class WrongPayload {
+      process({ to }: { to: number }) {
+        return to;
+      }
+      onDead() {}
+    }
+
+    expectTypeOf([WithDependencies, InheritsOnDead, MissingOnDead, WrongPayload]).toBeArray();
   });
 });

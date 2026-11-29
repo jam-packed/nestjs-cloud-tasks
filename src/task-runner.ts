@@ -100,7 +100,7 @@ export class TaskRunner {
     return 'poison';
   }
 
-  private inContext(execution: TaskExecution, run: () => void | Promise<void>): Promise<void> {
+  private inContext(execution: TaskExecution, run: () => unknown): Promise<void> {
     const wrapped = async () => {
       await run();
     };
@@ -108,7 +108,7 @@ export class TaskRunner {
   }
 
   // A failing metrics or alerting hook must not turn a settled task into a retry.
-  private async notify(hook: string, call: () => void | Promise<void>): Promise<void> {
+  private async notify(hook: string, call: () => unknown): Promise<void> {
     try {
       await call();
     } catch (error) {

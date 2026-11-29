@@ -34,4 +34,4 @@ jobs:
       - run: pnpm test
       - run: pnpm build
       - run: pnpm check:exports
-      - run: pnpm --filter example-basic build
+      - run: pnpm --filter './examples/*' build

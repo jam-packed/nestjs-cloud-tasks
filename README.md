@@ -22,7 +22,7 @@
 - [Recipes](#recipes)
 - [Coming from BullMQ](#coming-from-bullmq)
 
-For a minimal app using the package, see [`examples/basic`](examples/basic).
+For a minimal app using the package, see [`examples/basic`](examples/basic) (a Zod payload) or [`examples/class-validator`](examples/class-validator) (a `class-validator` DTO).
 
 ## Install
 
@@ -91,9 +91,8 @@ import { TaskProcessor, type TaskPayload } from '@jam-packed/nestjs-cloud-tasks'
 
 type Payload = TaskPayload<typeof SendWelcomeEmail>;
 
-@Injectable()
 @TaskProcessor(SendWelcomeEmail)
-export class SendWelcomeEmailProcessor implements TaskProcessor<typeof SendWelcomeEmail> {
+export class SendWelcomeEmailProcessor {
   constructor(private readonly mailer: Mailer) {}
 
   async process({ userId, locale }: Payload) {
@@ -105,6 +104,8 @@ export class SendWelcomeEmailProcessor implements TaskProcessor<typeof SendWelco
   }
 }
 ```
+
+`@TaskProcessor` checks the class against the task at compile time: a missing `onDead()`, or a payload type that doesn't match the task's, is a type error on the decorator. Writing `implements TaskProcessor<typeof SendWelcomeEmail>` as well is optional. The payload still needs its type written out, because TypeScript doesn't infer method parameter types from a decorator, an interface or a base class.
 
 Each task has one processor class. Register processors as providers in any module, like any other service, as many as you need and spread over as many modules as you like:
 
@@ -229,7 +230,7 @@ export const SendWelcomeEmail = defineTask({
 
 ```ts
 @TaskProcessor(SyncInvoice)
-export class SyncInvoiceProcessor implements TaskProcessor<typeof SyncInvoice> {
+export class SyncInvoiceProcessor {
   async process({ invoiceId }: TaskPayload<typeof SyncInvoice>) {
     const invoice = await this.invoices.find(invoiceId);
     if (!invoice) throw new InvoiceNotFoundError(invoiceId);
@@ -575,16 +576,16 @@ Processors are plain classes, so unit-test `process()`, `shouldRetry()` and `onD
 
 ## Coming from BullMQ
 
-| `@nestjs/bullmq`                     | This package                                          |
-| ------------------------------------ | ----------------------------------------------------- |
-| `BullModule.forRoot({ connection })` | `TasksModule.forRoot({ projectId, location, … })`     |
-| `BullModule.registerQueue({ name })` | A Cloud Tasks queue, plus `queues.{name}`             |
-| `@Processor('queue')` + `WorkerHost` | `@TaskProcessor(Task)` + `TaskProcessor<typeof Task>` |
-| `queue.add(name, data, { delay })`   | `dispatch(Task, payload, { delaySeconds })`           |
-| `jobId` for de-duplication           | `dedupeKey`                                           |
-| `attempts`, `backoff`                | `maxRetries`, plus the queue's `retry_config`         |
-| `@OnWorkerEvent('failed')`           | `onDead()` on the processor, the `onTaskDead` hook    |
-| Redis                                | Nothing                                               |
+| `@nestjs/bullmq`                     | This package                                       |
+| ------------------------------------ | -------------------------------------------------- |
+| `BullModule.forRoot({ connection })` | `TasksModule.forRoot({ projectId, location, … })`  |
+| `BullModule.registerQueue({ name })` | A Cloud Tasks queue, plus `queues.{name}`          |
+| `@Processor('queue')` + `WorkerHost` | `@TaskProcessor(Task)`                             |
+| `queue.add(name, data, { delay })`   | `dispatch(Task, payload, { delaySeconds })`        |
+| `jobId` for de-duplication           | `dedupeKey`                                        |
+| `attempts`, `backoff`                | `maxRetries`, plus the queue's `retry_config`      |
+| `@OnWorkerEvent('failed')`           | `onDead()` on the processor, the `onTaskDead` hook |
+| Redis                                | Nothing                                            |
 
 There's no equivalent of repeatable jobs or flows. Use Cloud Scheduler for schedules.
 
