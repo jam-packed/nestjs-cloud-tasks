@@ -1,13 +1,38 @@
 # nestjs-cloud-tasks
 
+[![npm](https://img.shields.io/npm/v/@jam-packed/nestjs-cloud-tasks)](https://www.npmjs.com/package/@jam-packed/nestjs-cloud-tasks)
+[![CI](https://github.com/jam-packed/nestjs-cloud-tasks/actions/workflows/ci.yml/badge.svg)](https://github.com/jam-packed/nestjs-cloud-tasks/actions/workflows/ci.yml)
+[![Licence: MIT](https://img.shields.io/npm/l/@jam-packed/nestjs-cloud-tasks)](LICENSE)
+
 **Typed background jobs for NestJS on Cloud Run. Cloud Tasks does the queueing, so there's nothing else to run: no Redis, no database, no workers.**
 
-> **Status: 0.x.** The API may still change before 1.0. Breaking changes are listed in the [changelog](CHANGELOG.md).
+```ts
+export const SendWelcomeEmail = defineTask({
+  queue: 'emails',
+  name: 'welcome',
+  payload: z.object({ email: z.email() }),
+});
+
+@TaskProcessor(SendWelcomeEmail)
+export class SendWelcomeEmailProcessor {
+  async process({ email }: TaskPayload<typeof SendWelcomeEmail>) {
+    await this.mailer.sendWelcome(email);
+  }
+
+  async onDead({ email }: TaskPayload<typeof SendWelcomeEmail>, error: unknown) {
+    await this.mailer.recordFailure(email, error);
+  }
+}
+
+await this.tasks.dispatch(SendWelcomeEmail, { email: 'ada@example.com' });
+```
 
 - **Nothing extra to run.** Cloud Tasks stores the jobs, retries them and enforces rate limits. This package adds types, validation and correct error handling on top.
 - **Typed task definitions.** Payload types come from your schema, so `dispatch()` and `process()` are typed without generics.
 - **Bring your own validator.** Any [Standard Schema](https://standardschema.dev) library (Zod, Valibot, ArkType, Effect Schema…), a plain parser function, or no validation at all.
 - **Explicit failure handling.** Your code decides what's worth retrying. Final failures go to one place, and malformed messages are dropped instead of retried forever.
+
+> **Status: 0.x.** The API may still change before 1.0. Breaking changes are listed in the [changelog](CHANGELOG.md).
 
 ## Contents
 
@@ -20,6 +45,7 @@
 - [Configuration](#configuration)
 - [Setting up Cloud Tasks](#setting-up-cloud-tasks)
 - [Recipes](#recipes)
+- [Why not something else?](#why-not-something-else)
 - [Coming from BullMQ](#coming-from-bullmq)
 
 For a minimal app using the package, see [`examples/basic`](examples/basic) (a Zod payload) or [`examples/class-validator`](examples/class-validator) (a `class-validator` DTO).
@@ -326,7 +352,6 @@ TasksModule.forRootAsync({
     location: config.getOrThrow('TASKS_LOCATION'),
     url: config.getOrThrow('WORKER_URL'),
     oidcToken: { serviceAccountEmail: config.getOrThrow('TASKS_SERVICE_ACCOUNT') },
-    tasks,
     queues: { emails: { maxRetries: 8 } },
   }),
   guards: [TasksAuthGuard],
@@ -591,6 +616,12 @@ The URL must still be `${url}/${queue}/${task}`.
 
 Processors are plain classes, so unit-test `process()`, `shouldRetry()` and `onDead()` directly. To test the full flow through validation and retries, inject `TaskRunner` and call `run(queue, task, body, headers)`, which returns `'completed' | 'retry' | 'dead' | 'poison'`.
 
+## Why not something else?
+
+- **BullMQ (`@nestjs/bullmq`)** is the standard choice when you already run Redis and long-lived worker processes. On Cloud Run, that means paying for Redis (Memorystore) and keeping instances running to poll it. Cloud Tasks pushes each job to your service as an HTTP request instead, so the worker can scale to zero.
+- **Calling `@google-cloud/tasks` directly** works, but every project ends up writing the same pieces: typed payloads, validation on the receiving side, a route per task, telling permanent failures from transient ones, and making sure a task that runs out of retries is recorded rather than silently dropped by Cloud Tasks. This package is those pieces.
+- **[`nestjs-cloud-taskmq`](https://www.npmjs.com/package/nestjs-cloud-taskmq)** also uses Cloud Tasks, and keeps each job's state in a store (MongoDB, Redis, memory or your own) for a BullMQ-like API with progress tracking. Choose it if you want that job state in the app. This package keeps no state of its own: Cloud Tasks holds the job, and your processor records what matters to you.
+
 ## Coming from BullMQ
 
 | `@nestjs/bullmq`                     | This package                                       |
@@ -613,10 +644,10 @@ See [CONTRIBUTING.md](CONTRIBUTING.md).
 ### Releasing
 
 1. Update the version in `package.json` and add its entry to `CHANGELOG.md`.
-2. Merge to `main`, then tag the commit: `git tag v0.1.0 && git push origin v0.1.0`.
+2. Merge to `main`, then tag the commit, e.g. `git tag v0.2.0 && git push origin v0.2.0`.
 3. The Release workflow checks that the tag matches `package.json`, runs the checks and publishes to npm with provenance. It uses npm trusted publishing, so no npm token is stored: on npmjs.com, add this repository and `release.yml` as the package's trusted publisher.
 
-npm only accepts a trusted publisher for a package that already exists, so publish the first version by hand from a clean checkout of the tag (`pnpm install && pnpm build && npm publish`), then set up the trusted publisher for later releases.
+npm only accepts a trusted publisher for a package that already exists, so publish the first version by hand from a clean checkout of the tag (`pnpm install && pnpm build && npm publish --provenance=false`; provenance needs CI), then set up the trusted publisher for later releases.
 
 ## Licence
 
