@@ -29,7 +29,7 @@ function moduleOptions(overrides: Partial<TasksModuleOptions> = {}): TasksModule
   return {
     projectId: 'p',
     location: 'l',
-    workerUrl: 'https://worker.example/internal/tasks',
+    url: 'https://worker.example/internal/tasks',
     auth: false,
     tasks,
     queues: { emails: { maxRetries: 2 }, sms: { maxRetries: 2 } },
@@ -288,9 +288,9 @@ describe('TaskRegistry', () => {
     }).toThrow(/maxRetries` for queue "emails"/);
   });
 
-  it('rejects a task whose queue only sets a workerUrl', () => {
+  it('rejects a task whose queue only sets a url', () => {
     expect(() => {
-      registry({ queues: { emails: { workerUrl: 'https://other.example/t' } } }).register(
+      registry({ queues: { emails: { url: 'https://other.example/t' } } }).register(
         'emails',
         'send',
         fakeProcessor(),

@@ -31,7 +31,7 @@ export class TaskDispatcher {
     payload: TaskInput<Q, T>,
     options: DispatchOptions = {},
   ): Promise<DispatchResult> {
-    const { projectId, location, workerUrl, auth } = this.options;
+    const { projectId, location, url, auth } = this.options;
     const config = (this.options.tasks as QueueTasks)[queue]?.[task];
     if (!config) {
       throw new Error(`Cannot dispatch ${queue}/${task}: it isn't in the task registry.`);
@@ -39,7 +39,7 @@ export class TaskDispatcher {
     const queuePath = `projects/${projectId}/locations/${location}/queues/${queue}`;
     const queues: Partial<Record<string, QueueOptions>> = this.options.queues ?? {};
     const queueOptions = queues[queue];
-    const url = queueOptions?.workerUrl ?? workerUrl;
+    const target = queueOptions?.url ?? url;
 
     try {
       await this.client.createTask({
@@ -56,17 +56,13 @@ export class TaskDispatcher {
           }),
           httpRequest: {
             httpMethod: 'POST',
-            url: `${url.replace(/\/+$/, '')}/${queue}/${task}`,
+            url: `${target.replace(/\/+$/, '')}/${queue}/${task}`,
             headers: { 'Content-Type': 'application/json' },
             body: Buffer.from(JSON.stringify(payload)),
             ...(auth && {
               oidcToken: {
                 serviceAccountEmail: auth.oidc.serviceAccountEmail,
-                audience:
-                  queueOptions?.audience ??
-                  queueOptions?.workerUrl ??
-                  auth.oidc.audience ??
-                  workerUrl,
+                audience: queueOptions?.audience ?? queueOptions?.url ?? auth.oidc.audience ?? url,
               },
             }),
           },

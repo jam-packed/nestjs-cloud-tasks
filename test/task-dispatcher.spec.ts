@@ -7,7 +7,7 @@ function setup(overrides: Partial<TasksModuleOptions> = {}, createTask = vi.fn()
   const options: TasksModuleOptions = {
     projectId: 'proj',
     location: 'europe-west2',
-    workerUrl: 'https://worker.example/internal/tasks/',
+    url: 'https://worker.example/internal/tasks/',
     auth: { oidc: { serviceAccountEmail: 'tasks@proj.iam.gserviceaccount.com' } },
     tasks,
     ...overrides,
@@ -139,9 +139,9 @@ describe('TaskDispatcher', () => {
   });
 
   describe('per-queue worker URLs', () => {
-    it("sends a queue's tasks to its own workerUrl, with that URL as the audience", async () => {
+    it("sends a queue's tasks to its own url, with that URL as the audience", async () => {
       const { dispatcher, createTask } = setup({
-        queues: { reports: { workerUrl: 'https://reports.example/internal/tasks' } },
+        queues: { reports: { url: 'https://reports.example/internal/tasks' } },
       });
 
       await dispatcher.dispatch('reports', 'generate', { id: 'r1' });
@@ -152,11 +152,11 @@ describe('TaskDispatcher', () => {
       });
     });
 
-    it("uses the queue's audience over its workerUrl", async () => {
+    it("uses the queue's audience over its url", async () => {
       const { dispatcher, createTask } = setup({
         queues: {
           reports: {
-            workerUrl: 'https://reports.example/internal/tasks',
+            url: 'https://reports.example/internal/tasks',
             audience: 'https://reports.example',
           },
         },
@@ -169,10 +169,10 @@ describe('TaskDispatcher', () => {
       });
     });
 
-    it("prefers the queue's workerUrl over the module-wide audience", async () => {
+    it("prefers the queue's url over the module-wide audience", async () => {
       const { dispatcher, createTask } = setup({
         auth: { oidc: { serviceAccountEmail: 'sa@x', audience: 'https://worker.example' } },
-        queues: { reports: { workerUrl: 'https://reports.example/internal/tasks' } },
+        queues: { reports: { url: 'https://reports.example/internal/tasks' } },
       });
 
       await dispatcher.dispatch('reports', 'generate', { id: 'r1' });
@@ -187,9 +187,9 @@ describe('TaskDispatcher', () => {
       });
     });
 
-    it('falls back to the module-wide workerUrl for other queues', async () => {
+    it('falls back to the module-wide url for other queues', async () => {
       const { dispatcher, createTask } = setup({
-        queues: { reports: { workerUrl: 'https://reports.example/internal/tasks' } },
+        queues: { reports: { url: 'https://reports.example/internal/tasks' } },
       });
 
       await dispatcher.dispatch('emails', 'send', { to: 'a@b.co' });

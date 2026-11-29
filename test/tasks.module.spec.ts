@@ -53,7 +53,7 @@ class EmailModule {}
 const baseOptions: TasksModuleOptions = {
   projectId: 'proj',
   location: 'europe-west2',
-  workerUrl: 'https://worker.example/internal/tasks',
+  url: 'https://worker.example/internal/tasks',
   auth: false,
   tasks,
   queues: { emails: { maxRetries: 3 } },

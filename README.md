@@ -75,7 +75,7 @@ import { tasks } from './tasks';
     TasksModule.forRoot({
       projectId: 'my-project',
       location: 'europe-west2',
-      workerUrl: 'https://worker-abc123.a.run.app/internal/tasks',
+      url: 'https://worker-abc123.a.run.app/internal/tasks',
       auth: { oidc: { serviceAccountEmail: 'tasks@my-project.iam.gserviceaccount.com' } },
       tasks,
       queues: { emails: { maxRetries: 8 }, reports: { maxRetries: 3 } },
@@ -279,16 +279,16 @@ export const tasks = defineTasks({
 TasksModule.forRoot({
   projectId: 'my-project',
   location: 'europe-west2',
-  workerUrl: 'https://worker-abc123.a.run.app/internal/tasks',
+  url: 'https://worker-abc123.a.run.app/internal/tasks',
   auth: {
     oidc: {
       serviceAccountEmail: 'tasks@my-project.iam.gserviceaccount.com',
-      audience: 'https://worker-abc123.a.run.app', // optional, defaults to workerUrl
+      audience: 'https://worker-abc123.a.run.app', // optional, defaults to url
     },
   },
   queues: {
     emails: { maxRetries: 8 },
-    reports: { maxRetries: 3, workerUrl: 'https://reports-worker-xyz.a.run.app/internal/tasks' }, // optional per-queue worker
+    reports: { maxRetries: 3, url: 'https://reports-worker-xyz.a.run.app/internal/tasks' }, // optional per-queue worker
   },
   tasks, // from defineTasks
   hooks: { onRetry, onDead, onPoison, runInContext }, // optional
@@ -298,18 +298,18 @@ TasksModule.forRoot({
 });
 ```
 
-| Option      | Description                                                                                                                                                                                                                                                                   |
-| ----------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `projectId` | GCP project of the queues.                                                                                                                                                                                                                                                    |
-| `location`  | Region of the queues, e.g. `europe-west2`.                                                                                                                                                                                                                                    |
-| `workerUrl` | Full URL of the task endpoint, **including any global prefix** (e.g. `/v1`). Tasks are sent to `${workerUrl}/${queue}/${task}`. A queue can send its tasks to a different service with its own `workerUrl`.                                                                   |
-| `auth`      | `{ oidc }` signs dispatched tasks with a Google OIDC token for `serviceAccountEmail`, with `audience` defaulting to `workerUrl`. `false` sends unsigned tasks (emulator only).                                                                                                |
-| `tasks`     | The registry from `defineTasks`. Every app that dispatches or processes tasks passes the same one.                                                                                                                                                                            |
-| `queues`    | Per-queue settings. `maxRetries` is required for every queue this app processes, unless each of its tasks sets its own; startup fails otherwise. `workerUrl` and `audience` send a queue's tasks to another service; see [Several worker services](#several-worker-services). |
-| `hooks`     | Lifecycle hooks; see [Recipes](#recipes). A hook that throws is logged and doesn't change the outcome.                                                                                                                                                                        |
-| `client`    | A `CloudTasksClient` to use instead of the default, e.g. for the emulator or custom credentials.                                                                                                                                                                              |
-| `route`     | Where the endpoint is mounted, `internal/tasks` by default. Must match the path in `workerUrl`, after any global prefix. `false` mounts nothing, for an app that only dispatches or uses [its own controller](#your-own-controller).                                          |
-| `guards`    | **Required** when the endpoint is mounted: the Nest guards that decide who may call it. `[]` runs no check in the app. See [Authentication](#authentication).                                                                                                                 |
+| Option      | Description                                                                                                                                                                                                                                                             |
+| ----------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `projectId` | GCP project of the queues.                                                                                                                                                                                                                                              |
+| `location`  | Region of the queues, e.g. `europe-west2`.                                                                                                                                                                                                                              |
+| `url`       | Full URL of the task endpoint, **including any global prefix** (e.g. `/v1`). Tasks are sent to `${url}/${queue}/${task}`. A queue can send its tasks to a different service with its own `url`.                                                                         |
+| `auth`      | `{ oidc }` signs dispatched tasks with a Google OIDC token for `serviceAccountEmail`, with `audience` defaulting to `url`. `false` sends unsigned tasks (emulator only).                                                                                                |
+| `tasks`     | The registry from `defineTasks`. Every app that dispatches or processes tasks passes the same one.                                                                                                                                                                      |
+| `queues`    | Per-queue settings. `maxRetries` is required for every queue this app processes, unless each of its tasks sets its own; startup fails otherwise. `url` and `audience` send a queue's tasks to another service; see [Several worker services](#several-worker-services). |
+| `hooks`     | Lifecycle hooks; see [Recipes](#recipes). A hook that throws is logged and doesn't change the outcome.                                                                                                                                                                  |
+| `client`    | A `CloudTasksClient` to use instead of the default, e.g. for the emulator or custom credentials.                                                                                                                                                                        |
+| `route`     | Where the endpoint is mounted, `internal/tasks` by default. Must match the path in `url`, after any global prefix. `false` mounts nothing, for an app that only dispatches or uses [its own controller](#your-own-controller).                                          |
+| `guards`    | **Required** when the endpoint is mounted: the Nest guards that decide who may call it. `[]` runs no check in the app. See [Authentication](#authentication).                                                                                                           |
 
 Use `forRootAsync` to build options from other providers:
 
@@ -320,7 +320,7 @@ TasksModule.forRootAsync({
   useFactory: (config: ConfigService) => ({
     projectId: config.getOrThrow('GCP_PROJECT'),
     location: config.getOrThrow('TASKS_LOCATION'),
-    workerUrl: config.getOrThrow('WORKER_URL'),
+    url: config.getOrThrow('WORKER_URL'),
     auth: { oidc: { serviceAccountEmail: config.getOrThrow('TASKS_SERVICE_ACCOUNT') } },
     tasks,
     queues: { emails: { maxRetries: 8 } },
@@ -359,7 +359,7 @@ This is a starting point to adapt, not part of the package. It uses `google-auth
 import { CanActivate, ExecutionContext, Injectable, UnauthorizedException } from '@nestjs/common';
 import { OAuth2Client } from 'google-auth-library';
 
-const AUDIENCE = process.env.WORKER_URL!; // the token's audience: workerUrl, unless you set auth.oidc.audience
+const AUDIENCE = process.env.WORKER_URL!; // the token's audience: the `url` option, unless you set auth.oidc.audience
 const ALLOWED_CALLERS = [process.env.TASKS_SERVICE_ACCOUNT!];
 
 @Injectable()
@@ -399,16 +399,16 @@ Every app that imports the module can dispatch. If only one service processes ta
 
 ### Several worker services
 
-A queue can be processed by a service of its own: for example, long-running scoring on a high-memory service with a 30-minute request timeout, and quick emails on a small one. Each scales and deploys independently, and a slow worker for one queue doesn't hold up the others. Give that queue its own `workerUrl`:
+A queue can be processed by a service of its own: for example, long-running scoring on a high-memory service with a 30-minute request timeout, and quick emails on a small one. Each scales and deploys independently, and a slow worker for one queue doesn't hold up the others. Give that queue its own `url`:
 
 ```ts
 TasksModule.forRoot({
-  workerUrl: 'https://worker-abc123.a.run.app/internal/tasks', // default for every queue
+  url: 'https://worker-abc123.a.run.app/internal/tasks', // default for every queue
   queues: {
     emails: { maxRetries: 8 },
     scoring: {
       maxRetries: 8,
-      workerUrl: 'https://scoring-worker-xyz.a.run.app/internal/tasks',
+      url: 'https://scoring-worker-xyz.a.run.app/internal/tasks',
       audience: 'https://scoring-worker-xyz.a.run.app', // optional
     },
   },
@@ -416,8 +416,8 @@ TasksModule.forRoot({
 });
 ```
 
-- `dispatch()` sends a queue's tasks to its `workerUrl`, or to the module's `workerUrl` if it has none.
-- The OIDC audience is the queue's `audience`, then the queue's `workerUrl`, then `auth.oidc.audience`, then the module's `workerUrl`. Cloud Run checks that the audience matches the receiving service, so a queue on another service gets an audience of its own by default.
+- `dispatch()` sends a queue's tasks to its `url`, or to the module's `url` if it has none.
+- The OIDC audience is the queue's `audience`, then the queue's `url`, then `auth.oidc.audience`, then the module's `url`. Cloud Run checks that the audience matches the receiving service, so a queue on another service gets an audience of its own by default.
 - Each worker service registers processors only for its own queues and sets `maxRetries` for them. A task that reaches the wrong worker has no processor there, so it's dropped as a poison message, not retried.
 - URLs are set per queue, not per task: a queue is where Cloud Tasks applies rate limits and retry settings. Give a task that needs its own service its own queue.
 
@@ -504,7 +504,7 @@ import { credentials } from '@grpc/grpc-js';
 TasksModule.forRoot({
   projectId: 'dev',
   location: 'local',
-  workerUrl: 'http://host.docker.internal:3000/internal/tasks',
+  url: 'http://host.docker.internal:3000/internal/tasks',
   auth: false,
   queues: { emails: { maxRetries: 8 } },
   client: new CloudTasksClient({
@@ -515,7 +515,7 @@ TasksModule.forRoot({
 });
 ```
 
-The emulator must be able to reach `workerUrl`, and its queues need creating first.
+The emulator must be able to reach `url`, and its queues need creating first.
 
 ### Your own controller
 
@@ -547,7 +547,7 @@ export class TasksController {
 }
 ```
 
-The URL must still be `${workerUrl}/${queue}/${task}`.
+The URL must still be `${url}/${queue}/${task}`.
 
 ### Testing processors
 
