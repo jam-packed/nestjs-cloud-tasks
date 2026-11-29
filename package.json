@@ -1,0 +1,98 @@
+{
+  "name": "@jam-packed/nestjs-cloud-tasks",
+  "version": "0.1.0",
+  "description": "Typed background jobs for NestJS on Cloud Run. Cloud Tasks does the queueing, so there's nothing else to run.",
+  "license": "MIT",
+  "author": "John Morrison",
+  "homepage": "https://github.com/jam-packed/nestjs-cloud-tasks#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/jam-packed/nestjs-cloud-tasks.git"
+  },
+  "bugs": {
+    "url": "https://github.com/jam-packed/nestjs-cloud-tasks/issues"
+  },
+  "keywords": [
+    "nestjs",
+    "cloud-tasks",
+    "google-cloud",
+    "cloud-run",
+    "jobs",
+    "queue",
+    "standard-schema"
+  ],
+  "type": "module",
+  "sideEffects": false,
+  "main": "./dist/index.cjs",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.cts",
+  "exports": {
+    ".": {
+      "import": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "require": {
+        "types": "./dist/index.d.cts",
+        "default": "./dist/index.cjs"
+      }
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist",
+    "CHANGELOG.md"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "packageManager": "pnpm@11.11.0",
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  },
+  "scripts": {
+    "build": "tsup",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint .",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "test": "vitest run --typecheck",
+    "test:watch": "vitest --typecheck",
+    "check:exports": "attw --pack .",
+    "test:integration": "vitest run --config vitest.integration.config.ts"
+  },
+  "dependencies": {
+    "@standard-schema/spec": "^1.1.0"
+  },
+  "peerDependencies": {
+    "@google-cloud/tasks": "^7.0.0",
+    "@nestjs/common": "^12.0.0",
+    "@nestjs/core": "^12.0.0",
+    "reflect-metadata": "^0.2.0",
+    "rxjs": "^7.0.0"
+  },
+  "devDependencies": {
+    "@arethetypeswrong/cli": "^0.18.5",
+    "@eslint/js": "^10.0.1",
+    "@google-cloud/tasks": "^7.3.1",
+    "@grpc/grpc-js": "^1.14.7",
+    "@nestjs/common": "^12.6.3",
+    "@nestjs/core": "^12.6.3",
+    "@nestjs/platform-express": "^12.6.3",
+    "@nestjs/testing": "^12.6.3",
+    "@types/node": "^22.20.7",
+    "@types/supertest": "^7.2.1",
+    "eslint": "^10.15.0",
+    "prettier": "^3.10.1",
+    "reflect-metadata": "^0.2.2",
+    "rxjs": "^7.8.2",
+    "supertest": "^7.3.2",
+    "tsup": "^9.0.0",
+    "typescript": "~6.0.3",
+    "typescript-eslint": "^8.74.0",
+    "valibot": "^1.5.0",
+    "vitest": "^5.1.2",
+    "zod": "^4.6.7"
+  }
+}
