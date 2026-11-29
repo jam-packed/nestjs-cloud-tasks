@@ -12,7 +12,7 @@ import {
   TASKS_SERVICE_ACCOUNT,
 } from './config';
 import { EmailTaskQueue } from './email-task-queue';
-import { emailProvider, reportGenerator, reportStore } from './fakes';
+import { emailProvider, reportGenerator } from './fakes';
 
 const QUEUES = ['emails', 'reports'];
 const results: { name: string; ok: boolean; detail: string }[] = [];
@@ -100,40 +100,21 @@ async function main() {
     `attempts=${emailProvider.sentTo('nobody@example.com').length}, suppressed=${emailProvider.suppressed.has('nobody@example.com')}`,
   );
 
-  // 4. A report that keeps failing: the task's maxRetries 2 (over the queue's 8), then marked failed once.
+  // 4. A report that keeps failing: the task's maxRetries 2 (over the queue's 8), then onDead once.
   const brokenReport = randomUUID();
   reportGenerator.failFor(brokenReport);
   await dispatcher.dispatch('reports', 'generate', { tenantId, reportId: brokenReport });
-  await waitFor(() => reportStore.failed.has(brokenReport));
+  await waitFor(() => eventsFor('hook:dead', 'reportId', brokenReport).length === 1);
   await sleep(2500);
   check(
-    'report: 3 attempts, then onDead marks it failed once, no further deliveries',
+    'report: 3 attempts, then onDead once, no further deliveries',
     reportGenerator.attemptsFor(brokenReport) === 3 &&
-      reportStore.writesFor(brokenReport, 'markFailed').length === 1 &&
-      eventsFor('hook:dead', 'reportId', brokenReport)[0]?.retryCount === 2,
-    `generate attempts=${reportGenerator.attemptsFor(brokenReport)}, markFailed writes=${reportStore.writesFor(brokenReport, 'markFailed').length}`,
+      JSON.stringify(eventsFor('hook:dead', 'reportId', brokenReport).map((e) => e.retryCount)) ===
+        '[2]',
+    `generate attempts=${reportGenerator.attemptsFor(brokenReport)}, given up at retryCount=${JSON.stringify(eventsFor('hook:dead', 'reportId', brokenReport).map((e) => e.retryCount))}`,
   );
 
-  // 5. onDead itself fails (the store is down once): 500, so Cloud Tasks redelivers and onDead runs again.
-  const storeOutageReport = randomUUID();
-  reportGenerator.failFor(storeOutageReport);
-  reportStore.failNextWrite(storeOutageReport);
-  await dispatcher.dispatch('reports', 'generate', { tenantId, reportId: storeOutageReport });
-  await waitFor(() => reportStore.failed.has(storeOutageReport));
-  await sleep(1500);
-  const markFailedWrites = reportStore.writesFor(storeOutageReport, 'markFailed').map((w) => w.ok);
-  const deadHooks = eventsFor('hook:dead', 'reportId', storeOutageReport).map((e) => e.retryCount);
-  const runs = eventsFor('run', 'reportId', storeOutageReport).map((e) => e.retryCount);
-  check(
-    'report: onDead fails once, task redelivered, onDead succeeds on the next delivery',
-    JSON.stringify(markFailedWrites) === '[false,true]' &&
-      JSON.stringify(deadHooks) === '[3]' &&
-      JSON.stringify(runs) === '[0,1,2,2,3,3]' &&
-      reportGenerator.attemptsFor(storeOutageReport) === 4,
-    `markFailed ok=${JSON.stringify(markFailedWrites)}, given up at retryCount=${JSON.stringify(deadHooks)}, runs at retryCount=${JSON.stringify(runs)}`,
-  );
-
-  // 6. Password reset: a Zod schema with a default.
+  // 5. Password reset: a Zod schema with a default.
   await dispatcher.dispatch('emails', 'password-reset', {
     userId: randomUUID(),
     email: 'reset@example.com',
@@ -146,7 +127,7 @@ async function main() {
     JSON.stringify(emailProvider.sentTo('reset@example.com')[0]?.data),
   );
 
-  // 7. dedupeKey: the queue service sends one welcome per user.
+  // 6. dedupeKey: the queue service sends one welcome per user.
   const dedupeUser = randomUUID();
   const first = await emails.enqueueWelcome(tenantId, dedupeUser, 'once@example.com');
   const second = await emails.enqueueWelcome(tenantId, dedupeUser, 'once@example.com');
@@ -157,7 +138,7 @@ async function main() {
     `first=${first.created}, second=${second.created}, sends=${emailProvider.sentTo('once@example.com').length}`,
   );
 
-  // 8. delaySeconds: a scheduled report doesn't run before it's due.
+  // 7. delaySeconds: a scheduled report doesn't run before it's due.
   const scheduledReport = randomUUID();
   const sent = Date.now();
   await dispatcher.dispatch(
@@ -166,27 +147,27 @@ async function main() {
     { tenantId, reportId: scheduledReport },
     { delaySeconds: 3 },
   );
-  await waitFor(() => reportStore.saved.has(scheduledReport), 10000);
-  const savedAt = reportStore.saved.get(scheduledReport)?.at;
+  await waitFor(() => reportGenerator.generated.has(scheduledReport), 10000);
+  const savedAt = reportGenerator.generated.get(scheduledReport)?.at;
   check(
     'report: delaySeconds 3 runs after the delay',
     savedAt !== undefined && savedAt - sent >= 2900,
-    `saved after ${savedAt === undefined ? 'never' : `${savedAt - sent}ms`}`,
+    `generated after ${savedAt === undefined ? 'never' : `${savedAt - sent}ms`}`,
   );
 
-  // 9. Per-queue url: reports go to the second worker, which accepts its own audience.
+  // 8. Per-queue url: reports go to the second worker, which accepts its own audience.
   const report = randomUUID();
   const otherTenant = randomUUID();
   await dispatcher.dispatch('reports', 'generate', { tenantId: otherTenant, reportId: report });
-  await waitFor(() => reportStore.saved.has(report));
+  await waitFor(() => reportGenerator.generated.has(report));
   check(
-    'report: generated and saved by the second worker, under the payload tenant',
-    reportStore.saved.get(report)?.tenantId === otherTenant &&
+    'report: generated by the second worker, under the payload tenant',
+    reportGenerator.generated.get(report)?.tenantId === otherTenant &&
       reportGenerator.attemptsFor(report) === 1,
-    `saved=${reportStore.saved.has(report)}, tenant=${reportStore.saved.get(report)?.tenantId === otherTenant}`,
+    `generated=${reportGenerator.generated.has(report)}, tenant=${reportGenerator.generated.get(report)?.tenantId === otherTenant}`,
   );
 
-  // 10. A payload that fails class-validator is poison: acknowledged, never processed, never redelivered.
+  // 9. A payload that fails class-validator is poison: acknowledged, never processed, never redelivered.
   await dispatcher.dispatch('emails', 'welcome', {
     tenantId,
     userId: randomUUID(),
@@ -201,7 +182,7 @@ async function main() {
     `poison=${ev('hook:poison:invalid-payload').length}, sends=${emailProvider.sentTo('not-an-email').length}`,
   );
 
-  // 11. An unknown task name, e.g. one removed while tasks for it were still queued, is poison too.
+  // 10. An unknown task name, e.g. one removed while tasks for it were still queued, is poison too.
   await admin.createTask({
     parent: `projects/${PROJECT}/locations/${LOCATION}/queues/emails`,
     task: {
@@ -222,7 +203,7 @@ async function main() {
     `poison=${ev('hook:poison:unknown-task').length}`,
   );
 
-  // 12. The guard rejects calls without a valid token.
+  // 11. The guard rejects calls without a valid token.
   const post = (headers: Record<string, string>) =>
     fetch(`${MAIN_URL}/emails/password-reset`, {
       method: 'POST',

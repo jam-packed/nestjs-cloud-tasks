@@ -1,20 +1,16 @@
-export interface Report {
-  reportId: string;
-  rows: number;
-}
-
 export class ReportGenerator {
   readonly attempts: string[] = [];
+  readonly generated = new Map<string, { tenantId: string | undefined; at: number }>();
   private readonly failing = new Set<string>();
 
   failFor(reportId: string): void {
     this.failing.add(reportId);
   }
 
-  async generate(reportId: string): Promise<Report> {
+  async generate(tenantId: string | undefined, reportId: string): Promise<void> {
     this.attempts.push(reportId);
     if (this.failing.has(reportId)) throw new Error('Report data source timed out');
-    return { reportId, rows: 42 };
+    this.generated.set(reportId, { tenantId, at: Date.now() });
   }
 
   attemptsFor(reportId: string): number {

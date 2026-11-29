@@ -110,17 +110,24 @@ export class SendWelcomeEmailProcessor implements TaskProcessor<'emails', 'welco
 }
 ```
 
-Register it as a provider in any module, like any other service:
+Each task has one processor class. Register processors as providers in any module, like any other service, as many as you need and spread over as many modules as you like:
 
 ```ts
 @Module({
   imports: [MailerModule],
-  providers: [SendWelcomeEmailProcessor],
+  providers: [SendWelcomeEmailProcessor, SendPasswordResetEmailProcessor],
 })
 export class EmailModule {}
+
+@Module({
+  providers: [GenerateReportProcessor],
+})
+export class ReportsModule {}
 ```
 
-There's nothing else to wire up: at startup, `TasksModule` finds every provider marked with `@TaskProcessor` across the app and routes its task to it. The module only has to be imported somewhere in the app, and the processor must use the default (singleton) scope. Startup fails if a processor names a task that isn't in the registry, or if two processors handle the same task.
+There's nothing else to wire up: at startup, `TasksModule` finds every provider marked with `@TaskProcessor` across the app and routes each task to its processor. The modules only have to be imported somewhere in the app, and processors must use the default (singleton) scope. Startup fails if a processor names a task that isn't in the registry, or if two processors handle the same task.
+
+A processor must implement `onDead()`, even if there's nothing to record when a task is given up on: an empty method is fine, and makes that decision explicit.
 
 ### 4. Dispatch it
 
