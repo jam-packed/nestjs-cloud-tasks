@@ -46,9 +46,12 @@ export interface TaskPoisonEvent {
 export interface TaskHooks {
   /** Wraps `process()` and `onDead()`, e.g. to set up request-scoped context such as a tenant. */
   runInContext?: <R>(run: () => Promise<R>, execution: TaskExecution) => Promise<R>;
-  onRetry?: (event: TaskFailureEvent) => void | Promise<void>;
-  onDead?: (event: TaskFailureEvent) => void | Promise<void>;
-  onPoison?: (event: TaskPoisonEvent) => void | Promise<void>;
+  /** Called for every task that fails and will be retried. */
+  onTaskRetry?: (event: TaskFailureEvent) => void | Promise<void>;
+  /** Called for every task given up on, after its processor's `onDead()`. */
+  onTaskDead?: (event: TaskFailureEvent) => void | Promise<void>;
+  /** Called for every poison message: an unknown queue/task or a payload that fails validation. */
+  onTaskPoison?: (event: TaskPoisonEvent) => void | Promise<void>;
 }
 
 export interface TasksModuleOptions {

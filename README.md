@@ -222,7 +222,7 @@ export const tasks = defineTasks({
 
 - **`shouldRetry(error, context)`** is optional and defaults to retrying everything. Return `false` only for errors you know are permanent, such as a record that no longer exists. Unknown errors should stay retryable.
 - **`onDead(payload, error, context)`** runs once a task is given up on. Use it to record the failure somewhere people will see it, such as a status column, a failure table or an alert. It's the only place a final failure is reported to your code.
-- **Poison messages** (no processor for the queue and task name, or a payload that fails validation) are logged at error level, passed to the `onPoison` hook, and acknowledged so they don't loop. `onDead()` is not called, since there's no valid payload to give it.
+- **Poison messages** (no processor for the queue and task name, or a payload that fails validation) are logged at error level, passed to the `onTaskPoison` hook, and acknowledged so they don't loop. `onDead()` is not called, since there's no valid payload to give it.
 
 ```ts
 @TaskProcessor('accounting', 'sync-invoice')
@@ -289,25 +289,25 @@ TasksModule.forRoot({
     reports: { maxRetries: 3, url: 'https://reports-worker-xyz.a.run.app/internal/tasks' }, // optional per-queue worker
   },
   tasks, // from defineTasks
-  hooks: { onRetry, onDead, onPoison, runInContext }, // optional
+  hooks: { onTaskRetry, onTaskDead, onTaskPoison, runInContext }, // optional, app-wide
   client: new CloudTasksClient(), // optional
   route: 'internal/tasks', // optional
   guards: [TasksAuthGuard], // required unless route is false
 });
 ```
 
-| Option      | Description                                                                                                                                                                                                                                                             |
-| ----------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `projectId` | GCP project of the queues.                                                                                                                                                                                                                                              |
-| `location`  | Region of the queues, e.g. `europe-west2`.                                                                                                                                                                                                                              |
-| `url`       | Full URL of the task endpoint, **including any global prefix** (e.g. `/v1`). Tasks are sent to `${url}/${queue}/${task}`. A queue can send its tasks to a different service with its own `url`.                                                                         |
-| `oidcToken` | The OIDC token Cloud Tasks attaches when it calls your endpoint: `serviceAccountEmail` signs it and `audience` defaults to `url`. Your guards verify it. Leave it out to send unsigned tasks (emulator only).                                                           |
-| `tasks`     | The registry from `defineTasks`. Every app that dispatches or processes tasks passes the same one.                                                                                                                                                                      |
-| `queues`    | Per-queue settings. `maxRetries` is required for every queue this app processes, unless each of its tasks sets its own; startup fails otherwise. `url` and `audience` send a queue's tasks to another service; see [Several worker services](#several-worker-services). |
-| `hooks`     | Lifecycle hooks; see [Recipes](#recipes). A hook that throws is logged and doesn't change the outcome.                                                                                                                                                                  |
-| `client`    | A `CloudTasksClient` to use instead of the default, e.g. for the emulator or custom credentials.                                                                                                                                                                        |
-| `route`     | Where the endpoint is mounted, `internal/tasks` by default. Must match the path in `url`, after any global prefix. `false` mounts nothing, for an app that only dispatches or uses [its own controller](#your-own-controller).                                          |
-| `guards`    | **Required** when the endpoint is mounted: the Nest guards that decide who may call it. `[]` runs no check in the app. See [Authentication](#authentication).                                                                                                           |
+| Option      | Description                                                                                                                                                                                                                                                                                                             |
+| ----------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `projectId` | GCP project of the queues.                                                                                                                                                                                                                                                                                              |
+| `location`  | Region of the queues, e.g. `europe-west2`.                                                                                                                                                                                                                                                                              |
+| `url`       | Full URL of the task endpoint, **including any global prefix** (e.g. `/v1`). Tasks are sent to `${url}/${queue}/${task}`. A queue can send its tasks to a different service with its own `url`.                                                                                                                         |
+| `oidcToken` | The OIDC token Cloud Tasks attaches when it calls your endpoint: `serviceAccountEmail` signs it and `audience` defaults to `url`. Your guards verify it. Leave it out to send unsigned tasks (emulator only).                                                                                                           |
+| `tasks`     | The registry from `defineTasks`. Every app that dispatches or processes tasks passes the same one.                                                                                                                                                                                                                      |
+| `queues`    | Per-queue settings. `maxRetries` is required for every queue this app processes, unless each of its tasks sets its own; startup fails otherwise. `url` and `audience` send a queue's tasks to another service; see [Several worker services](#several-worker-services).                                                 |
+| `hooks`     | App-wide hooks that run for every task: `onTaskRetry`, `onTaskDead` and `onTaskPoison` for metrics and alerts, and `runInContext` to wrap every `process()` and `onDead()` call. Task-specific handling belongs in the processor. A hook that throws is logged and doesn't change the outcome; see [Recipes](#recipes). |
+| `client`    | A `CloudTasksClient` to use instead of the default, e.g. for the emulator or custom credentials.                                                                                                                                                                                                                        |
+| `route`     | Where the endpoint is mounted, `internal/tasks` by default. Must match the path in `url`, after any global prefix. `false` mounts nothing, for an app that only dispatches or uses [its own controller](#your-own-controller).                                                                                          |
+| `guards`    | **Required** when the endpoint is mounted: the Nest guards that decide who may call it. `[]` runs no check in the app. See [Authentication](#authentication).                                                                                                                                                           |
 
 Use `forRootAsync` to build options from other providers:
 
@@ -466,9 +466,10 @@ Every final failure and poison message is logged at error level by the `Tasks` l
 
 ```ts
 hooks: {
-  onRetry: ({ queue, task }) => metrics.increment('tasks.retry', { queue, task }),
-  onDead: ({ queue, task }) => metrics.increment('tasks.dead', { queue, task }),
-  onPoison: ({ queue, task, reason }) => metrics.increment('tasks.poison', { queue, task, reason }),
+  onTaskRetry: ({ queue, task }) => metrics.increment('tasks.retry', { queue, task }),
+  onTaskDead: ({ queue, task }) => metrics.increment('tasks.dead', { queue, task }),
+  onTaskPoison: ({ queue, task, reason }) =>
+    metrics.increment('tasks.poison', { queue, task, reason }),
 },
 ```
 
@@ -560,7 +561,7 @@ Processors are plain classes, so unit-test `process()`, `shouldRetry()` and `onD
 | `queue.add(name, data, { delay })`   | `dispatch(queue, task, payload, { delaySeconds })`    |
 | `jobId` for de-duplication           | `dedupeKey`                                           |
 | `attempts`, `backoff`                | `maxRetries`, plus the queue's `retry_config`         |
-| `@OnWorkerEvent('failed')`           | `onDead()` on the processor, the `onDead` hook        |
+| `@OnWorkerEvent('failed')`           | `onDead()` on the processor, the `onTaskDead` hook    |
 | Redis                                | Nothing                                               |
 
 There's no equivalent of repeatable jobs or flows. Use Cloud Scheduler for schedules.

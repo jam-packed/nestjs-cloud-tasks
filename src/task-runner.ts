@@ -70,7 +70,7 @@ export class TaskRunner {
       this.logger.warn(
         `Task ${queue}/${task} (${context.taskId ?? 'no id'}) failed on attempt ${String(attempt)} of ${String(maxRetries + 1)}, retrying: ${messageOf(error)}`,
       );
-      await this.notify('onRetry', () => this.hooks.onRetry?.({ ...execution, error }));
+      await this.notify('onTaskRetry', () => this.hooks.onTaskRetry?.({ ...execution, error }));
       return 'retry';
     }
 
@@ -79,7 +79,7 @@ export class TaskRunner {
       error instanceof Error ? error.stack : undefined,
     );
     await this.inContext(execution, () => processor.onDead(execution.payload, error, context));
-    await this.notify('onDead', () => this.hooks.onDead?.({ ...execution, error }));
+    await this.notify('onTaskDead', () => this.hooks.onTaskDead?.({ ...execution, error }));
     return 'dead';
   }
 
@@ -94,8 +94,8 @@ export class TaskRunner {
     this.logger.error(
       `Dropping poison message for task ${queue}/${task} (${context.taskId ?? 'no id'}): ${reason}${error ? `: ${messageOf(error)}` : ''}`,
     );
-    await this.notify('onPoison', () =>
-      this.hooks.onPoison?.({ reason, queue, task, body, error, context }),
+    await this.notify('onTaskPoison', () =>
+      this.hooks.onTaskPoison?.({ reason, queue, task, body, error, context }),
     );
     return 'poison';
   }

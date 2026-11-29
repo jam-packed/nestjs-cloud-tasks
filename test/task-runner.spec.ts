@@ -80,26 +80,26 @@ describe('TaskRunner', () => {
     const error = new Error('SMTP down');
 
     it('asks for a retry while retries are left', async () => {
-      const onRetry = vi.fn();
+      const onTaskRetry = vi.fn();
       const { runner, processor } = setup({
         processor: fakeProcessor({ process: () => Promise.reject(error) }),
-        hooks: { onRetry },
+        hooks: { onTaskRetry },
       });
 
       await expect(runner.run('emails', 'send', { to: 'a@b.co' }, headers(1))).resolves.toBe(
         'retry',
       );
       expect(processor.onDead).not.toHaveBeenCalled();
-      expect(onRetry).toHaveBeenCalledWith(
+      expect(onTaskRetry).toHaveBeenCalledWith(
         expect.objectContaining({ error, queue: 'emails', task: 'send' }),
       );
     });
 
     it('calls onDead once retries are used up', async () => {
-      const onDead = vi.fn();
+      const onTaskDead = vi.fn();
       const { runner, processor } = setup({
         processor: fakeProcessor({ process: () => Promise.reject(error) }),
-        hooks: { onDead },
+        hooks: { onTaskDead },
       });
 
       await expect(runner.run('emails', 'send', { to: 'a@b.co' }, headers(2))).resolves.toBe(
@@ -110,7 +110,7 @@ describe('TaskRunner', () => {
         error,
         expect.objectContaining({ retryCount: 2 }),
       );
-      expect(onDead).toHaveBeenCalledWith(expect.objectContaining({ error }));
+      expect(onTaskDead).toHaveBeenCalledWith(expect.objectContaining({ error }));
     });
 
     it('calls onDead straight away when shouldRetry returns false', async () => {
@@ -157,13 +157,13 @@ describe('TaskRunner', () => {
 
   describe('poison messages', () => {
     it('drops a task with no processor', async () => {
-      const onPoison = vi.fn();
-      const { runner } = setup({ hooks: { onPoison } });
+      const onTaskPoison = vi.fn();
+      const { runner } = setup({ hooks: { onTaskPoison } });
 
       await expect(runner.run('emails', 'unknown', { to: 'a@b.co' }, headers(0))).resolves.toBe(
         'poison',
       );
-      expect(onPoison).toHaveBeenCalledWith(
+      expect(onTaskPoison).toHaveBeenCalledWith(
         expect.objectContaining({ reason: 'unknown-task', queue: 'emails', task: 'unknown' }),
       );
     });
@@ -175,14 +175,14 @@ describe('TaskRunner', () => {
     });
 
     it('drops a payload that fails its schema without calling process', async () => {
-      const onPoison = vi.fn();
-      const { runner, processor } = setup({ hooks: { onPoison } });
+      const onTaskPoison = vi.fn();
+      const { runner, processor } = setup({ hooks: { onTaskPoison } });
 
       await expect(runner.run('emails', 'send', { to: 'nope' }, headers(0))).resolves.toBe(
         'poison',
       );
       expect(processor.process).not.toHaveBeenCalled();
-      expect(onPoison).toHaveBeenCalledWith(
+      expect(onTaskPoison).toHaveBeenCalledWith(
         expect.objectContaining({
           reason: 'invalid-payload',
           body: { to: 'nope' },
@@ -210,7 +210,7 @@ describe('TaskRunner', () => {
   it('keeps the outcome when a hook throws', async () => {
     const { runner } = setup({
       hooks: {
-        onPoison: () => {
+        onTaskPoison: () => {
           throw new Error('metrics down');
         },
       },
