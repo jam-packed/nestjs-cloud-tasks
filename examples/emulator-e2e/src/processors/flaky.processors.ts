@@ -51,8 +51,6 @@ export class PermanentProcessor implements TaskProcessor<'flaky', 'permanent'> {
 
 @TaskProcessor('flaky', 'dead-throws-once')
 export class DeadThrowsOnceProcessor implements TaskProcessor<'flaky', 'dead-throws-once'> {
-  private deadCalls = 0;
-
   constructor(private readonly log: EventLog) {}
 
   process() {
@@ -60,9 +58,8 @@ export class DeadThrowsOnceProcessor implements TaskProcessor<'flaky', 'dead-thr
     throw new Error('fails');
   }
 
-  onDead() {
-    this.deadCalls += 1;
-    this.log.record({ kind: 'onDead', task: 'dead-throws-once' });
-    if (this.deadCalls === 1) throw new Error('database unavailable while recording failure');
+  onDead(_: TaskPayload<'flaky', 'dead-throws-once'>, __: unknown, { retryCount }: TaskContext) {
+    this.log.record({ kind: 'onDead', task: 'dead-throws-once', retryCount });
+    if (retryCount === 0) throw new Error('database unavailable while recording failure');
   }
 }

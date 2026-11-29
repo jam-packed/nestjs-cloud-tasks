@@ -106,9 +106,9 @@ async function main() {
   check(
     'onDead throws once: task redelivered and onDead succeeds on the second delivery',
     ev('process', 'dead-throws-once').length === 2 &&
-      ev('onDead', 'dead-throws-once').length === 2 &&
+      JSON.stringify(ev('onDead', 'dead-throws-once').map((e) => e.retryCount)) === '[0,1]' &&
       ev('hook:dead', 'dead-throws-once').length === 1,
-    `process=${ev('process', 'dead-throws-once').length}, onDead=${ev('onDead', 'dead-throws-once').length}, dead hooks=${ev('hook:dead', 'dead-throws-once').length}`,
+    `process=${ev('process', 'dead-throws-once').length}, onDead retryCount=${JSON.stringify(ev('onDead', 'dead-throws-once').map((e) => e.retryCount))}, dead hooks=${ev('hook:dead', 'dead-throws-once').length}`,
   );
 
   // 6. A payload that fails class-validator is poison: acknowledged, never processed, never redelivered.
