@@ -34,3 +34,34 @@ jobs:
       - run: pnpm test
       - run: pnpm build
       - run: pnpm check:exports
+
+  e2e-emulator:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: pnpm
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+          cache: false
+      - run: go install github.com/aertje/cloud-tasks-emulator@v1.2.0
+      - name: Start the Cloud Tasks emulator
+        run: |
+          nohup "$(go env GOPATH)/bin/cloud-tasks-emulator" -host 0.0.0.0 -port 8086 \
+            -openid-issuer http://localhost:8980 \
+            -queue projects/demo-project/locations/local/queues/emails \
+            -queue projects/demo-project/locations/local/queues/reports \
+            -queue projects/demo-project/locations/local/queues/flaky \
+            > emulator.log 2>&1 &
+          timeout 30 bash -c 'until (echo > /dev/tcp/localhost/8086) 2>/dev/null && curl -sf http://localhost:8980/jwks > /dev/null; do sleep 1; done'
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - run: pnpm --filter emulator-e2e build
+      - run: pnpm --filter emulator-e2e e2e
+      - if: failure()
+        run: cat emulator.log
