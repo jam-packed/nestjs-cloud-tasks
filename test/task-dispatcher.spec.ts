@@ -1,7 +1,7 @@
 import type { CloudTasksClient } from '@google-cloud/tasks';
 import { describe, expect, it, vi } from 'vitest';
 import { TaskDispatcher, type TasksModuleOptions } from '../src/index.js';
-import { tasks } from './fixtures/tasks.js';
+import { GenerateReport, SendEmail } from './fixtures/tasks.js';
 
 function setup(overrides: Partial<TasksModuleOptions> = {}, createTask = vi.fn()) {
   const options: TasksModuleOptions = {
@@ -9,7 +9,6 @@ function setup(overrides: Partial<TasksModuleOptions> = {}, createTask = vi.fn()
     location: 'europe-west2',
     url: 'https://worker.example/internal/tasks/',
     oidcToken: { serviceAccountEmail: 'tasks@proj.iam.gserviceaccount.com' },
-    tasks,
     ...overrides,
   };
   const dispatcher = new TaskDispatcher(options, { createTask } as unknown as CloudTasksClient);
@@ -24,7 +23,7 @@ describe('TaskDispatcher', () => {
   it('creates an HTTP task for the worker with an OIDC token', async () => {
     const { dispatcher, createTask } = setup();
 
-    await expect(dispatcher.dispatch('reports', 'generate', { id: 'r1' })).resolves.toEqual({
+    await expect(dispatcher.dispatch(GenerateReport, { id: 'r1' })).resolves.toEqual({
       created: true,
     });
 
@@ -51,7 +50,7 @@ describe('TaskDispatcher', () => {
       oidcToken: { serviceAccountEmail: 'sa@x', audience: 'my-audience' },
     });
 
-    await dispatcher.dispatch('reports', 'generate', { id: 'r1' });
+    await dispatcher.dispatch(GenerateReport, { id: 'r1' });
 
     expect(sentTask(createTask).httpRequest).toMatchObject({
       oidcToken: { audience: 'my-audience' },
@@ -61,11 +60,11 @@ describe('TaskDispatcher', () => {
   it('sends no OIDC token when oidcToken is not set', async () => {
     const createTask = vi.fn();
     const dispatcher = new TaskDispatcher(
-      { projectId: 'proj', location: 'europe-west2', url: 'https://worker.example/t', tasks },
+      { projectId: 'proj', location: 'europe-west2', url: 'https://worker.example/t' },
       { createTask } as unknown as CloudTasksClient,
     );
 
-    await dispatcher.dispatch('reports', 'generate', { id: 'r1' });
+    await dispatcher.dispatch(GenerateReport, { id: 'r1' });
 
     expect(sentTask(createTask).httpRequest).not.toHaveProperty('oidcToken');
   });
@@ -74,7 +73,7 @@ describe('TaskDispatcher', () => {
     vi.useFakeTimers({ now: new Date('2026-01-01T00:00:00.750Z') });
     const { dispatcher, createTask } = setup();
 
-    await dispatcher.dispatch('reports', 'generate', { id: 'r1' }, { delaySeconds: 90 });
+    await dispatcher.dispatch(GenerateReport, { id: 'r1' }, { delaySeconds: 90 });
 
     expect(sentTask(createTask).scheduleTime).toEqual({
       seconds: Date.parse('2026-01-01T00:01:30Z') / 1000,
@@ -86,9 +85,9 @@ describe('TaskDispatcher', () => {
   it('names the task from the dedupe key, the same way every time', async () => {
     const { dispatcher, createTask } = setup();
 
-    await dispatcher.dispatch('reports', 'generate', { id: 'r1' }, { dedupeKey: 'user/42' });
-    await dispatcher.dispatch('reports', 'generate', { id: 'r1' }, { dedupeKey: 'user/42' });
-    await dispatcher.dispatch('reports', 'generate', { id: 'r1' }, { dedupeKey: 'user/43' });
+    await dispatcher.dispatch(GenerateReport, { id: 'r1' }, { dedupeKey: 'user/42' });
+    await dispatcher.dispatch(GenerateReport, { id: 'r1' }, { dedupeKey: 'user/42' });
+    await dispatcher.dispatch(GenerateReport, { id: 'r1' }, { dedupeKey: 'user/43' });
 
     const names = [0, 1, 2].map((call) => sentTask(createTask, call).name);
     expect(names[0]).toMatch(
@@ -102,7 +101,7 @@ describe('TaskDispatcher', () => {
     const { dispatcher } = setup({}, vi.fn().mockRejectedValue({ code: 6 }));
 
     await expect(
-      dispatcher.dispatch('reports', 'generate', { id: 'r1' }, { dedupeKey: 'k' }),
+      dispatcher.dispatch(GenerateReport, { id: 'r1' }, { dedupeKey: 'k' }),
     ).resolves.toEqual({ created: false });
   });
 
@@ -111,7 +110,7 @@ describe('TaskDispatcher', () => {
     const { dispatcher } = setup({}, vi.fn().mockRejectedValue(error));
 
     await expect(
-      dispatcher.dispatch('reports', 'generate', { id: 'r1' }, { dedupeKey: 'k' }),
+      dispatcher.dispatch(GenerateReport, { id: 'r1' }, { dedupeKey: 'k' }),
     ).rejects.toBe(error);
   });
 
@@ -119,28 +118,18 @@ describe('TaskDispatcher', () => {
     const error = { code: 6 };
     const { dispatcher } = setup({}, vi.fn().mockRejectedValue(error));
 
-    await expect(dispatcher.dispatch('reports', 'generate', { id: 'r1' })).rejects.toBe(error);
+    await expect(dispatcher.dispatch(GenerateReport, { id: 'r1' })).rejects.toBe(error);
   });
 
   it('omits the dispatch deadline when the task sets none', async () => {
     const { dispatcher, createTask } = setup();
 
-    await dispatcher.dispatch('emails', 'send', { to: 'a@b.co' });
+    await dispatcher.dispatch(SendEmail, { to: 'a@b.co' });
 
     expect(sentTask(createTask)).not.toHaveProperty('dispatchDeadline');
     expect(sentTask(createTask).httpRequest).toMatchObject({
       url: 'https://worker.example/internal/tasks/emails/send',
     });
-  });
-
-  it('refuses a task that is not in the registry', async () => {
-    const { dispatcher, createTask } = setup();
-
-    await expect(
-      // @ts-expect-error not in the registry
-      dispatcher.dispatch('emails', 'nope', {}),
-    ).rejects.toThrow(/emails\/nope/);
-    expect(createTask).not.toHaveBeenCalled();
   });
 
   describe('per-queue worker URLs', () => {
@@ -149,7 +138,7 @@ describe('TaskDispatcher', () => {
         queues: { reports: { url: 'https://reports.example/internal/tasks' } },
       });
 
-      await dispatcher.dispatch('reports', 'generate', { id: 'r1' });
+      await dispatcher.dispatch(GenerateReport, { id: 'r1' });
 
       expect(sentTask(createTask).httpRequest).toMatchObject({
         url: 'https://reports.example/internal/tasks/reports/generate',
@@ -167,7 +156,7 @@ describe('TaskDispatcher', () => {
         },
       });
 
-      await dispatcher.dispatch('reports', 'generate', { id: 'r1' });
+      await dispatcher.dispatch(GenerateReport, { id: 'r1' });
 
       expect(sentTask(createTask).httpRequest).toMatchObject({
         oidcToken: { audience: 'https://reports.example' },
@@ -180,8 +169,8 @@ describe('TaskDispatcher', () => {
         queues: { reports: { url: 'https://reports.example/internal/tasks' } },
       });
 
-      await dispatcher.dispatch('reports', 'generate', { id: 'r1' });
-      await dispatcher.dispatch('emails', 'send', { to: 'a@b.co' });
+      await dispatcher.dispatch(GenerateReport, { id: 'r1' });
+      await dispatcher.dispatch(SendEmail, { to: 'a@b.co' });
 
       expect(sentTask(createTask, 0).httpRequest).toMatchObject({
         oidcToken: { audience: 'https://reports.example/internal/tasks' },
@@ -197,7 +186,7 @@ describe('TaskDispatcher', () => {
         queues: { reports: { url: 'https://reports.example/internal/tasks' } },
       });
 
-      await dispatcher.dispatch('emails', 'send', { to: 'a@b.co' });
+      await dispatcher.dispatch(SendEmail, { to: 'a@b.co' });
 
       expect(sentTask(createTask).httpRequest).toMatchObject({
         url: 'https://worker.example/internal/tasks/emails/send',

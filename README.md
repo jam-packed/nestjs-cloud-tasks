@@ -34,33 +34,29 @@ Requires Node 22+, NestJS 11 or 12, and `@google-cloud/tasks` 6 or 7. Install yo
 
 ### 1. Define your tasks
 
-All tasks live in one registry, grouped by queue:
+Each task is a definition: its queue, its name and its payload schema.
 
 ```ts
-// tasks.ts
-import { defineTasks } from '@jam-packed/nestjs-cloud-tasks';
+// emails/email.tasks.ts
+import { defineTask } from '@jam-packed/nestjs-cloud-tasks';
 import { z } from 'zod';
 
-export const tasks = defineTasks({
-  emails: {
-    welcome: { payload: z.object({ userId: z.uuid(), locale: z.string().default('en') }) },
-    'password-reset': { payload: z.object({ userId: z.uuid() }) },
-  },
-  reports: {
-    generate: { payload: z.object({ reportId: z.uuid() }), dispatchDeadlineSeconds: 1800 },
-  },
+export const SendWelcomeEmail = defineTask({
+  queue: 'emails',
+  name: 'welcome',
+  payload: z.object({ userId: z.uuid(), locale: z.string().default('en') }),
 });
 
-type AppTasks = typeof tasks;
-
-declare module '@jam-packed/nestjs-cloud-tasks' {
-  interface TaskRegistry extends AppTasks {}
-}
+export const SendPasswordResetEmail = defineTask({
+  queue: 'emails',
+  name: 'password-reset',
+  payload: z.object({ userId: z.uuid() }),
+});
 ```
 
-- The top-level keys are Cloud Tasks queue IDs. The keys inside are task names, which are scoped to their queue: `welcome` on `emails` and `welcome` on `sms` are different tasks.
+- `queue` is the Cloud Tasks queue ID. `name` is unique within its queue: `welcome` on `emails` and `welcome` on `sms` are different tasks.
 - Both become part of the URL, so queue IDs use letters, digits and `-`, and task names also allow `.` and `_`.
-- The `declare module` block registers the tasks with the package's types. From then on, `dispatch()`, `@TaskProcessor()` and `TaskPayload` only accept queue and task names from the registry, and type each payload from its schema.
+- The definition is all an app needs to dispatch a task, so put it somewhere both the dispatching app and the worker can import, without importing the worker's processors. In a single app, next to the processor is fine.
 
 Because the queue is part of a task's URL, moving a task to another queue needs care: tasks already waiting in the old queue still call the old URL, and are dropped as poison messages once its processor has moved. Let the old queue empty before deploying the move.
 
@@ -68,7 +64,6 @@ Because the queue is part of a task's URL, moving a task to another queue needs 
 
 ```ts
 import { TasksModule } from '@jam-packed/nestjs-cloud-tasks';
-import { tasks } from './tasks';
 
 @Module({
   imports: [
@@ -77,7 +72,6 @@ import { tasks } from './tasks';
       location: 'europe-west2',
       url: 'https://worker-abc123.a.run.app/internal/tasks',
       oidcToken: { serviceAccountEmail: 'tasks@my-project.iam.gserviceaccount.com' },
-      tasks,
       queues: { emails: { maxRetries: 8 }, reports: { maxRetries: 3 } },
       guards: [TasksAuthGuard],
     }),
@@ -93,11 +87,11 @@ The module is global, so `TaskDispatcher` can be injected anywhere. It mounts th
 ```ts
 import { TaskProcessor, type TaskPayload } from '@jam-packed/nestjs-cloud-tasks';
 
-type Payload = TaskPayload<'emails', 'welcome'>;
+type Payload = TaskPayload<typeof SendWelcomeEmail>;
 
 @Injectable()
-@TaskProcessor('emails', 'welcome')
-export class SendWelcomeEmailProcessor implements TaskProcessor<'emails', 'welcome'> {
+@TaskProcessor(SendWelcomeEmail)
+export class SendWelcomeEmailProcessor implements TaskProcessor<typeof SendWelcomeEmail> {
   constructor(private readonly mailer: Mailer) {}
 
   async process({ userId, locale }: Payload) {
@@ -125,7 +119,7 @@ export class EmailModule {}
 export class ReportsModule {}
 ```
 
-There's nothing else to wire up: at startup, `TasksModule` finds every provider marked with `@TaskProcessor` across the app and routes each task to its processor. The modules only have to be imported somewhere in the app, and processors must use the default (singleton) scope. Startup fails if a processor names a task that isn't in the registry, or if two processors handle the same task.
+There's nothing else to wire up: at startup, `TasksModule` finds every provider marked with `@TaskProcessor` across the app and routes each task to its processor. The modules only have to be imported somewhere in the app, and processors must use the default (singleton) scope. Startup fails if two processors handle the same task.
 
 A processor must implement `onDead()`, even if there's nothing to record when a task is given up on: an empty method is fine, and makes that decision explicit.
 
@@ -138,7 +132,7 @@ export class SignupService {
 
   async signUp(user: User) {
     // ...
-    await this.tasks.dispatch('emails', 'welcome', { userId: user.id });
+    await this.tasks.dispatch(SendWelcomeEmail, { userId: user.id });
   }
 }
 ```
@@ -153,7 +147,7 @@ export class EmailTaskQueue {
   constructor(private readonly tasks: TaskDispatcher) {}
 
   enqueueWelcome(userId: string) {
-    return this.tasks.dispatch('emails', 'welcome', { userId });
+    return this.tasks.dispatch(SendWelcomeEmail, { userId });
   }
 }
 ```
@@ -185,10 +179,10 @@ The core has no validator dependency. Each task's `payload` accepts:
 ```ts
 import * as v from 'valibot';
 
-export const tasks = defineTasks({
-  emails: {
-    welcome: { payload: v.object({ userId: v.pipe(v.string(), v.uuid()) }) },
-  },
+export const SendWelcomeEmail = defineTask({
+  queue: 'emails',
+  name: 'welcome',
+  payload: v.object({ userId: v.pipe(v.string(), v.uuid()) }),
 });
 ```
 
@@ -206,10 +200,10 @@ const fromClass =
     return instance;
   };
 
-export const tasks = defineTasks({
-  emails: {
-    welcome: { payload: fromClass(SendWelcomeEmailDto) },
-  },
+export const SendWelcomeEmail = defineTask({
+  queue: 'emails',
+  name: 'welcome',
+  payload: fromClass(SendWelcomeEmailDto),
 });
 ```
 
@@ -218,10 +212,10 @@ export const tasks = defineTasks({
 ```ts
 import { unchecked } from '@jam-packed/nestjs-cloud-tasks';
 
-export const tasks = defineTasks({
-  emails: {
-    welcome: { payload: unchecked<{ userId: string }>() },
-  },
+export const SendWelcomeEmail = defineTask({
+  queue: 'emails',
+  name: 'welcome',
+  payload: unchecked<{ userId: string }>(),
 });
 ```
 
@@ -232,9 +226,9 @@ export const tasks = defineTasks({
 - **Poison messages** (no processor for the queue and task name, or a payload that fails validation) are logged at error level, passed to the `onTaskPoison` hook, and acknowledged so they don't loop. `onDead()` is not called, since there's no valid payload to give it.
 
 ```ts
-@TaskProcessor('accounting', 'sync-invoice')
-export class SyncInvoiceProcessor implements TaskProcessor<'accounting', 'sync-invoice'> {
-  async process({ invoiceId }: TaskPayload<'accounting', 'sync-invoice'>) {
+@TaskProcessor(SyncInvoice)
+export class SyncInvoiceProcessor implements TaskProcessor<typeof SyncInvoice> {
+  async process({ invoiceId }: TaskPayload<typeof SyncInvoice>) {
     const invoice = await this.invoices.find(invoiceId);
     if (!invoice) throw new InvoiceNotFoundError(invoiceId);
     await this.accounting.sync(invoice);
@@ -244,7 +238,7 @@ export class SyncInvoiceProcessor implements TaskProcessor<'accounting', 'sync-i
     return !(error instanceof InvoiceNotFoundError);
   }
 
-  async onDead({ invoiceId }: TaskPayload<'accounting', 'sync-invoice'>, error: unknown) {
+  async onDead({ invoiceId }: TaskPayload<typeof SyncInvoice>, error: unknown) {
     await this.invoices.markSyncFailed(invoiceId, String(error));
   }
 }
@@ -257,7 +251,7 @@ Each method also receives a `TaskContext`: `{ taskId, retryCount, executionCount
 ## Dispatch options
 
 ```ts
-await tasks.dispatch('emails', 'welcome', payload, {
+await tasks.dispatch(SendWelcomeEmail, payload, {
   delaySeconds: 300,
   dedupeKey: `welcome:${user.id}`,
 });
@@ -266,17 +260,15 @@ await tasks.dispatch('emails', 'welcome', payload, {
 - **`delaySeconds`**: run the task no earlier than this many seconds from now.
 - **`dedupeKey`**: create the task at most once for this key. A repeat returns `{ created: false }` instead of throwing. Cloud Tasks reserves the key for about 24 hours (sometimes longer) after the task is created or has run, so don't use a key that should be dispatchable again within that time.
 
-Per-task settings go in the registry, next to the payload:
+Per-task settings go on the definition, next to the payload:
 
 ```ts
-export const tasks = defineTasks({
-  reports: {
-    generate: {
-      payload: ReportSchema,
-      maxRetries: 3, // overrides the queue's maxRetries
-      dispatchDeadlineSeconds: 1800, // see "Timeouts" below
-    },
-  },
+export const GenerateReport = defineTask({
+  queue: 'reports',
+  name: 'generate',
+  payload: ReportSchema,
+  maxRetries: 3, // overrides the queue's maxRetries
+  dispatchDeadlineSeconds: 1800, // see "Timeouts" below
 });
 ```
 
@@ -295,7 +287,6 @@ TasksModule.forRoot({
     emails: { maxRetries: 8 },
     reports: { maxRetries: 3, url: 'https://reports-worker-xyz.a.run.app/internal/tasks' }, // optional per-queue worker
   },
-  tasks, // from defineTasks
   hooks: { onTaskRetry, onTaskDead, onTaskPoison, runInContext }, // optional, app-wide
   client: new CloudTasksClient(), // optional
   route: 'internal/tasks', // optional
@@ -309,7 +300,6 @@ TasksModule.forRoot({
 | `location`  | Region of the queues, e.g. `europe-west2`.                                                                                                                                                                                                                                                                              |
 | `url`       | Full URL of the task endpoint, **including any global prefix** (e.g. `/v1`). Tasks are sent to `${url}/${queue}/${task}`. A queue can send its tasks to a different service with its own `url`.                                                                                                                         |
 | `oidcToken` | The OIDC token Cloud Tasks attaches when it calls your endpoint: `serviceAccountEmail` signs it and `audience` defaults to `url`. Your guards verify it. Leave it out to send unsigned tasks (emulator only).                                                                                                           |
-| `tasks`     | The registry from `defineTasks`. Every app that dispatches or processes tasks passes the same one.                                                                                                                                                                                                                      |
 | `queues`    | Per-queue settings. `maxRetries` is required for every queue this app processes, unless each of its tasks sets its own; startup fails otherwise. `url` and `audience` send a queue's tasks to another service; see [Several worker services](#several-worker-services).                                                 |
 | `hooks`     | App-wide hooks that run for every task: `onTaskRetry`, `onTaskDead` and `onTaskPoison` for metrics and alerts, and `runInContext` to wrap every `process()` and `onDead()` call. Task-specific handling belongs in the processor. A hook that throws is logged and doesn't change the outcome; see [Recipes](#recipes). |
 | `client`    | A `CloudTasksClient` to use instead of the default, e.g. for the emulator or custom credentials.                                                                                                                                                                                                                        |
@@ -587,8 +577,8 @@ Processors are plain classes, so unit-test `process()`, `shouldRetry()` and `onD
 | ------------------------------------ | ----------------------------------------------------- |
 | `BullModule.forRoot({ connection })` | `TasksModule.forRoot({ projectId, location, … })`     |
 | `BullModule.registerQueue({ name })` | A Cloud Tasks queue, plus `queues.{name}`             |
-| `@Processor('queue')` + `WorkerHost` | `@TaskProcessor(queue, task)` + `TaskProcessor<Q, T>` |
-| `queue.add(name, data, { delay })`   | `dispatch(queue, task, payload, { delaySeconds })`    |
+| `@Processor('queue')` + `WorkerHost` | `@TaskProcessor(Task)` + `TaskProcessor<typeof Task>` |
+| `queue.add(name, data, { delay })`   | `dispatch(Task, payload, { delaySeconds })`           |
 | `jobId` for de-duplication           | `dedupeKey`                                           |
 | `attempts`, `backoff`                | `maxRetries`, plus the queue's `retry_config`         |
 | `@OnWorkerEvent('failed')`           | `onDead()` on the processor, the `onTaskDead` hook    |

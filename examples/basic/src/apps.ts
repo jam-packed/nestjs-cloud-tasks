@@ -10,11 +10,10 @@ import {
   REPORTS_URL,
   TASKS_SERVICE_ACCOUNT,
 } from './config';
-import { EmailTaskQueue } from './email-task-queue';
+import { EmailTaskQueue } from './emails/email-task-queue';
 import { oidcGuard } from './oidc.guards';
-import { PasswordResetEmailProcessor, WelcomeEmailProcessor } from './processors/email.processors';
-import { GenerateReportProcessor } from './processors/report.processor';
-import { tasks } from './tasks/registry';
+import { PasswordResetEmailProcessor, WelcomeEmailProcessor } from './emails/email.processors';
+import { GenerateReportProcessor } from './reports/report.processor';
 
 const logger = new Logger('Tasks');
 
@@ -24,7 +23,6 @@ function options(cls: ClsService): TasksModuleOptions {
     location: LOCATION,
     url: MAIN_URL,
     oidcToken: { serviceAccountEmail: TASKS_SERVICE_ACCOUNT },
-    tasks,
     queues: {
       emails: { maxRetries: 8 },
       reports: { maxRetries: 8, url: REPORTS_URL },

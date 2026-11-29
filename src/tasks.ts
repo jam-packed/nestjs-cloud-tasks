@@ -5,60 +5,52 @@ import type {
   PayloadSchema,
 } from './payload-schema.js';
 
-export interface TaskConfig<S extends PayloadSchema = PayloadSchema> {
-  payload: S;
+declare const payloadTypes: unique symbol;
+
+export interface TaskDefinition<P = unknown, I = P> {
+  readonly queue: string;
+  readonly name: string;
+  readonly payload: PayloadSchema<P>;
   /** Overrides the queue's `maxRetries`. */
-  maxRetries?: number;
+  readonly maxRetries?: number;
   /** Seconds Cloud Tasks waits for a response, from 15 to 1800. Defaults to Cloud Tasks' 600. */
-  dispatchDeadlineSeconds?: number;
+  readonly dispatchDeadlineSeconds?: number;
+  readonly [payloadTypes]?: { readonly input: I; readonly output: P };
 }
 
-export type QueueTasks = Record<string, Record<string, TaskConfig>>;
+export type AnyTaskDefinition = TaskDefinition<unknown, unknown>;
 
-/**
- * The app's tasks, added by module augmentation:
- *
- * ```ts
- * type AppTasks = typeof tasks;
- * declare module '@jam-packed/nestjs-cloud-tasks' {
- *   interface TaskRegistry extends AppTasks {}
- * }
- * ```
- */
-// eslint-disable-next-line @typescript-eslint/no-empty-object-type -- filled in by module augmentation
-export interface TaskRegistry {}
+export type TaskPayload<T> = T extends TaskDefinition<infer P, unknown> ? P : never;
 
-export type QueueName = Extract<keyof TaskRegistry, string>;
+export type TaskInput<T> = T extends TaskDefinition<unknown, infer I> ? I : never;
 
-export type TaskName<Q extends QueueName> = Extract<keyof TaskRegistry[Q], string>;
-
-type ConfigOf<Q extends QueueName, T extends TaskName<Q>> = TaskRegistry[Q][T];
-
-export type TaskPayload<Q extends QueueName, T extends TaskName<Q>> =
-  ConfigOf<Q, T> extends { payload: infer S } ? InferPayload<S> : never;
-
-export type TaskInput<Q extends QueueName, T extends TaskName<Q>> =
-  ConfigOf<Q, T> extends { payload: infer S } ? InferPayloadInput<S> : never;
+export interface TaskOptions<S extends PayloadSchema> {
+  /** The Cloud Tasks queue ID. */
+  queue: string;
+  /** Unique within its queue; part of the task's URL. */
+  name: string;
+  payload: S;
+  maxRetries?: number;
+  dispatchDeadlineSeconds?: number;
+}
 
 const QUEUE_ID = /^[A-Za-z0-9-]+$/;
 const TASK_NAME = /^[A-Za-z0-9._-]+$/;
 
-export function defineTasks<R extends QueueTasks>(tasks: R): R {
-  for (const [queue, queueTasks] of Object.entries(tasks)) {
-    if (!QUEUE_ID.test(queue)) {
-      throw new Error(
-        `Invalid queue "${queue}": use the Cloud Tasks queue ID, which has only letters, digits and "-".`,
-      );
-    }
-    for (const name of Object.keys(queueTasks)) {
-      if (!TASK_NAME.test(name)) {
-        throw new Error(
-          `Invalid task name "${queue}/${name}": use only letters, digits, ".", "_" and "-", since it becomes part of the URL.`,
-        );
-      }
-    }
+export function defineTask<S extends PayloadSchema>(
+  options: TaskOptions<S>,
+): TaskDefinition<InferPayload<S>, InferPayloadInput<S>> {
+  if (!QUEUE_ID.test(options.queue)) {
+    throw new Error(
+      `Invalid queue "${options.queue}": use the Cloud Tasks queue ID, which has only letters, digits and "-".`,
+    );
   }
-  return tasks;
+  if (!TASK_NAME.test(options.name)) {
+    throw new Error(
+      `Invalid task name "${options.name}": use only letters, digits, ".", "_" and "-", since it becomes part of the URL.`,
+    );
+  }
+  return Object.freeze({ ...options }) as TaskDefinition<InferPayload<S>, InferPayloadInput<S>>;
 }
 
 /** A payload typed as `P` but not checked at runtime. */

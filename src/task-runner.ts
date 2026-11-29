@@ -40,7 +40,7 @@ export class TaskRunner {
 
     let payload: unknown;
     try {
-      payload = await parsePayload(registration.config.payload, body);
+      payload = await parsePayload(registration.task.payload, body);
     } catch (error) {
       if (error instanceof PayloadValidationError) {
         return this.poison('invalid-payload', queue, task, body, context, error);
@@ -58,11 +58,11 @@ export class TaskRunner {
   }
 
   private async handleFailure(
-    { queue, task, processor, maxRetries }: TaskRegistration,
+    { processor, maxRetries }: TaskRegistration,
     execution: TaskExecution,
     error: unknown,
   ): Promise<TaskOutcome> {
-    const { context } = execution;
+    const { queue, task, context } = execution;
     const attempt = context.retryCount + 1;
     const retryable = processor.shouldRetry?.(error, context) ?? true;
 

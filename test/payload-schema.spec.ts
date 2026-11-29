@@ -2,7 +2,7 @@ import * as v from 'valibot';
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import {
-  defineTasks,
+  defineTask,
   parsePayload,
   PayloadValidationError,
   type PayloadSchema,
@@ -69,20 +69,21 @@ describe('parsePayload', () => {
   });
 });
 
-describe('defineTasks', () => {
+describe('defineTask', () => {
   const payload = z.object({});
 
-  it('returns the registry unchanged', () => {
-    const tasks = { emails: { send: { payload } } };
+  it('returns a frozen definition with the given settings', () => {
+    const task = defineTask({ queue: 'emails', name: 'send', payload, maxRetries: 3 });
 
-    expect(defineTasks(tasks)).toBe(tasks);
+    expect(task).toMatchObject({ queue: 'emails', name: 'send', payload, maxRetries: 3 });
+    expect(Object.isFrozen(task)).toBe(true);
   });
 
   it.each(['emails/x', 'emails?x', ''])('rejects the task name %j', (name) => {
-    expect(() => defineTasks({ emails: { [name]: { payload } } })).toThrow(/Invalid task name/);
+    expect(() => defineTask({ queue: 'emails', name, payload })).toThrow(/Invalid task name/);
   });
 
   it.each(['emails.v2', 'emails/x', ''])('rejects the queue %j', (queue) => {
-    expect(() => defineTasks({ [queue]: { send: { payload } } })).toThrow(/Invalid queue/);
+    expect(() => defineTask({ queue, name: 'send', payload })).toThrow(/Invalid queue/);
   });
 });

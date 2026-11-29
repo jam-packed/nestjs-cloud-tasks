@@ -30,14 +30,14 @@ import {
   type TaskPayload,
   type TasksModuleOptions,
 } from '../src/index.js';
-import { tasks } from './fixtures/tasks.js';
+import { SendEmail } from './fixtures/tasks.js';
 
-const processed: TaskPayload<'emails', 'send'>[] = [];
+const processed: TaskPayload<typeof SendEmail>[] = [];
 
 @Injectable()
-@TaskProcessor('emails', 'send')
-class SendEmailProcessor implements TaskProcessor<'emails', 'send'> {
-  process(payload: TaskPayload<'emails', 'send'>): void {
+@TaskProcessor(SendEmail)
+class SendEmailProcessor implements TaskProcessor<typeof SendEmail> {
+  process(payload: TaskPayload<typeof SendEmail>): void {
     if (payload.to === 'fail@example.com') {
       throw new Error('SMTP down');
     }
@@ -54,7 +54,6 @@ const baseOptions: TasksModuleOptions = {
   projectId: 'proj',
   location: 'europe-west2',
   url: 'https://worker.example/internal/tasks',
-  tasks,
   queues: { emails: { maxRetries: 3 } },
   client: { createTask: vi.fn() } as unknown as CloudTasksClient,
 };
@@ -156,7 +155,7 @@ describe('TasksModule', () => {
 
     expect(response.status).toBe(404);
     await expect(
-      app.get(TaskDispatcher).dispatch('emails', 'send', { to: 'a@example.com' }),
+      app.get(TaskDispatcher).dispatch(SendEmail, { to: 'a@example.com' }),
     ).resolves.toEqual({ created: true });
   });
 
@@ -174,18 +173,6 @@ describe('TasksModule', () => {
     expect(() =>
       TasksModule.forRoot({ ...baseOptions } as Parameters<typeof TasksModule.forRoot>[0]),
     ).toThrow(/needs `guards`/);
-  });
-
-  it('fails at startup when a processor is for a task not in the registry', async () => {
-    await expect(
-      boot(
-        TasksModule.forRoot({
-          ...baseOptions,
-          tasks: { ...tasks, emails: {} } as unknown as typeof tasks,
-          guards: [],
-        }),
-      ),
-    ).rejects.toThrow(/emails\/send, which isn't in the task registry/);
   });
 
   it('fails at startup when a processor uses an unconfigured queue', async () => {
@@ -270,7 +257,7 @@ describe('guards', () => {
     );
 
     expect((await send(app)).status).toBe(200);
-    await app.get(TaskDispatcher).dispatch('emails', 'send', { to: 'a@example.com' });
+    await app.get(TaskDispatcher).dispatch(SendEmail, { to: 'a@example.com' });
     expect(createTask).toHaveBeenCalledWith(
       expect.objectContaining({
         task: expect.objectContaining({

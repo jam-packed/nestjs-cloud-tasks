@@ -2,10 +2,9 @@
 
 A small NestJS app showing how the package fits together. It isn't a test suite: the processors only log what a real app would do.
 
-- **`src/tasks/registry.ts`**: the task registry, with an `emails` queue (`welcome`, `password-reset`) and a `reports` queue (`generate`, with its own `maxRetries`).
+- **`src/emails/`** and **`src/reports/`**: each area keeps its task definitions (`*.tasks.ts`) next to its processors. `emails` has `welcome` (a class-validator DTO through `fromClass`) and `password-reset` (Zod); `reports` has `generate`, with its own `maxRetries`. `welcome` doesn't retry a rejected address (`shouldRetry`), and its `onDead` logs the give-up.
+- **`src/emails/email-task-queue.ts`**: a small service that wraps `TaskDispatcher` and dedupes welcome emails per user.
 - **`src/apps.ts`**: two worker services. One processes `emails`; the other processes `reports` behind its own per-queue `url`. Both set the tenant from the payload with nestjs-cls, and log every task that's given up on.
-- **`src/processors/`**: one processor per task. `welcome` doesn't retry a rejected address (`shouldRetry`) and suppresses it in `onDead`.
-- **`src/email-task-queue.ts`**: a small service that wraps `TaskDispatcher` and dedupes welcome emails per user.
 - **`src/config.ts`**: one switch between the emulator and real Cloud Tasks. With `CLOUD_TASKS_EMULATOR_HOST` set, it uses the emulator client; without it, the package's default client and Application Default Credentials.
 - **`src/oidc.guards.ts`**: guards that verify the OIDC token, either Google's or the emulator's.
 

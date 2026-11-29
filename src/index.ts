@@ -1,12 +1,10 @@
-export { defineTasks, unchecked } from './tasks.js';
+export { defineTask, unchecked } from './tasks.js';
 export type {
-  QueueName,
-  QueueTasks,
-  TaskConfig,
+  AnyTaskDefinition,
+  TaskDefinition,
   TaskInput,
-  TaskName,
+  TaskOptions,
   TaskPayload,
-  TaskRegistry,
 } from './tasks.js';
 export { parsePayload, PayloadValidationError } from './payload-schema.js';
 export type {

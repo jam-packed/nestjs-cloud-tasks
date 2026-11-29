@@ -1,27 +1,42 @@
 import { z } from 'zod';
-import { defineTasks, unchecked } from '../../src/index.js';
+import { defineTask, unchecked } from '../../src/index.js';
 
-export const tasks = defineTasks({
-  emails: {
-    send: { payload: z.object({ to: z.email(), retries: z.number().default(0) }) },
-    'send-patiently': { payload: z.object({ to: z.email() }), maxRetries: 5 },
-    raw: { payload: unchecked<{ anything: number }>() },
-    strict: {
-      payload: () => {
-        throw new Error('bad');
-      },
-    },
-  },
-  sms: {
-    send: { payload: z.object({ to: z.string() }) },
-  },
-  reports: {
-    generate: { payload: z.object({ id: z.string() }), dispatchDeadlineSeconds: 600 },
+export const SendEmail = defineTask({
+  queue: 'emails',
+  name: 'send',
+  payload: z.object({ to: z.email(), retries: z.number().default(0) }),
+});
+
+export const SendEmailPatiently = defineTask({
+  queue: 'emails',
+  name: 'send-patiently',
+  payload: z.object({ to: z.email() }),
+  maxRetries: 5,
+});
+
+export const RawEmail = defineTask({
+  queue: 'emails',
+  name: 'raw',
+  payload: unchecked<{ anything: number }>(),
+});
+
+export const StrictEmail = defineTask({
+  queue: 'emails',
+  name: 'strict',
+  payload: () => {
+    throw new Error('bad');
   },
 });
 
-type AppTasks = typeof tasks;
+export const SendSms = defineTask({
+  queue: 'sms',
+  name: 'send',
+  payload: z.object({ to: z.string() }),
+});
 
-declare module '../../src/tasks.js' {
-  interface TaskRegistry extends AppTasks {}
-}
+export const GenerateReport = defineTask({
+  queue: 'reports',
+  name: 'generate',
+  payload: z.object({ id: z.string() }),
+  dispatchDeadlineSeconds: 600,
+});

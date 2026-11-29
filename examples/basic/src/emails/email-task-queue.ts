@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { TaskDispatcher } from '@jam-packed/nestjs-cloud-tasks';
+import { SendWelcomeEmail } from './email.tasks';
 
 @Injectable()
 export class EmailTaskQueue {
@@ -7,8 +8,7 @@ export class EmailTaskQueue {
 
   enqueueWelcome(tenantId: string, userId: string, email: string, locale?: string) {
     return this.tasks.dispatch(
-      'emails',
-      'welcome',
+      SendWelcomeEmail,
       { tenantId, userId, email, locale },
       { dedupeKey: `welcome:${userId}` },
     );

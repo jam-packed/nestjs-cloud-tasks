@@ -1,5 +1,5 @@
 import { DiscoveryService } from '@nestjs/core';
-import type { QueueName, TaskName, TaskPayload } from './tasks.js';
+import type { AnyTaskDefinition, TaskPayload } from './tasks.js';
 
 export interface TaskContext {
   /** Cloud Tasks' own task ID, from `X-CloudTasks-TaskName`. */
@@ -10,27 +10,18 @@ export interface TaskContext {
   executionCount: number;
 }
 
-export interface TaskProcessor<Q extends QueueName, T extends TaskName<Q>> {
-  process(payload: TaskPayload<Q, T>, context: TaskContext): void | Promise<void>;
+export interface TaskProcessor<T extends AnyTaskDefinition> {
+  process(payload: TaskPayload<T>, context: TaskContext): void | Promise<void>;
   /** Called once retries are used up or `shouldRetry` returns false. Must be safe to run twice. */
-  onDead(payload: TaskPayload<Q, T>, error: unknown, context: TaskContext): void | Promise<void>;
+  onDead(payload: TaskPayload<T>, error: unknown, context: TaskContext): void | Promise<void>;
   /** Return false for errors known to be permanent. Defaults to retrying every error. */
   shouldRetry?(error: unknown, context: TaskContext): boolean;
 }
 
-export interface TaskRoute {
-  queue: string;
-  task: string;
-}
+export type AnyTaskProcessor = TaskProcessor<AnyTaskDefinition>;
 
-export interface AnyTaskProcessor {
-  process(payload: unknown, context: TaskContext): void | Promise<void>;
-  onDead(payload: unknown, error: unknown, context: TaskContext): void | Promise<void>;
-  shouldRetry?(error: unknown, context: TaskContext): boolean;
-}
+export const TaskProcessorMetadata = DiscoveryService.createDecorator<AnyTaskDefinition>();
 
-export const TaskProcessorMetadata = DiscoveryService.createDecorator<TaskRoute>();
-
-export function TaskProcessor<Q extends QueueName>(queue: Q, task: TaskName<Q>): ClassDecorator {
-  return TaskProcessorMetadata({ queue, task });
+export function TaskProcessor(task: AnyTaskDefinition): ClassDecorator {
+  return TaskProcessorMetadata(task);
 }

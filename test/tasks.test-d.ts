@@ -1,84 +1,111 @@
+import * as v from 'valibot';
 import { describe, expectTypeOf, it } from 'vitest';
+import { z } from 'zod';
 import {
+  defineTask,
   TaskProcessor,
-  type QueueName,
+  unchecked,
   type TaskContext,
+  type TaskDefinition,
   type TaskDispatcher,
   type TaskInput,
-  type TaskName,
   type TaskPayload,
 } from '../src/index.js';
-import './fixtures/tasks.js';
+import { RawEmail, SendEmail, SendSms } from './fixtures/tasks.js';
 
 declare const dispatcher: TaskDispatcher;
 
-describe('registry types', () => {
-  it('lists the queues and their task names', () => {
-    expectTypeOf<QueueName>().toEqualTypeOf<'emails' | 'sms' | 'reports'>();
-    expectTypeOf<TaskName<'emails'>>().toEqualTypeOf<
-      'send' | 'send-patiently' | 'raw' | 'strict'
-    >();
+interface Payload {
+  id: string;
+  attempts: number;
+}
+
+interface Input {
+  id: string;
+  attempts?: number | undefined;
+}
+
+describe('defineTask payload types', () => {
+  it('takes the output and input types from a Zod schema', () => {
+    const task = defineTask({
+      queue: 'q',
+      name: 't',
+      payload: z.object({ id: z.string(), attempts: z.number().default(0) }),
+    });
+
+    expectTypeOf(task).toEqualTypeOf<TaskDefinition<Payload, Input>>();
   });
 
-  it('takes the output and input types from a Standard Schema', () => {
-    expectTypeOf<TaskPayload<'emails', 'send'>>().toEqualTypeOf<{
-      to: string;
-      retries: number;
-    }>();
-    expectTypeOf<TaskInput<'emails', 'send'>>().toEqualTypeOf<{
-      to: string;
-      retries?: number | undefined;
-    }>();
+  it('takes the output and input types from a Valibot schema', () => {
+    const task = defineTask({
+      queue: 'q',
+      name: 't',
+      payload: v.object({ id: v.string(), attempts: v.optional(v.number(), 0) }),
+    });
+
+    expectTypeOf(task).toEqualTypeOf<TaskDefinition<Payload, Input>>();
+  });
+
+  it('uses the return type of a parser function for both', () => {
+    const task = defineTask({ queue: 'q', name: 't', payload: (input) => input as Payload });
+
+    expectTypeOf(task).toEqualTypeOf<TaskDefinition<Payload>>();
+  });
+
+  it('unwraps the return type of an async parser function', () => {
+    const task = defineTask({
+      queue: 'q',
+      name: 't',
+      payload: (input) => Promise.resolve(input as Payload),
+    });
+
+    expectTypeOf(task).toEqualTypeOf<TaskDefinition<Payload>>();
   });
 
   it('takes the type from unchecked()', () => {
-    expectTypeOf<TaskPayload<'emails', 'raw'>>().toEqualTypeOf<{ anything: number }>();
-    expectTypeOf<TaskInput<'emails', 'raw'>>().toEqualTypeOf<{ anything: number }>();
-  });
+    const task = defineTask({ queue: 'q', name: 't', payload: unchecked<Payload>() });
 
-  it('uses the return type of a parser function', () => {
-    expectTypeOf<TaskPayload<'emails', 'strict'>>().toEqualTypeOf<never>();
+    expectTypeOf(task).toEqualTypeOf<TaskDefinition<Payload>>();
+  });
+});
+
+describe('TaskPayload and TaskInput', () => {
+  it('extract the output and input types', () => {
+    expectTypeOf<TaskPayload<typeof SendEmail>>().toEqualTypeOf<{ to: string; retries: number }>();
+    expectTypeOf<TaskInput<typeof SendEmail>>().toEqualTypeOf<{
+      to: string;
+      retries?: number | undefined;
+    }>();
+    expectTypeOf<TaskPayload<typeof RawEmail>>().toEqualTypeOf<{ anything: number }>();
   });
 });
 
 describe('dispatch', () => {
-  it('accepts the schema input type for the queue and task', () => {
-    expectTypeOf(dispatcher.dispatch('emails', 'send', { to: 'a@b.co' })).resolves.toEqualTypeOf<{
+  it('accepts the schema input type for the task', () => {
+    expectTypeOf(dispatcher.dispatch(SendEmail, { to: 'a@b.co' })).resolves.toEqualTypeOf<{
       created: boolean;
     }>();
-    void dispatcher.dispatch('sms', 'send', { to: '+44' });
+    void dispatcher.dispatch(SendSms, { to: '+44' });
   });
 
   it('rejects a payload that does not match the schema input', () => {
     // @ts-expect-error to must be a string
-    void dispatcher.dispatch('emails', 'send', { to: 1 });
-    // @ts-expect-error sms/send has no retries field
-    void dispatcher.dispatch('sms', 'send', { to: '+44', retries: 1 });
-  });
-
-  it('rejects unknown queues and tasks, including a task on the wrong queue', () => {
-    // @ts-expect-error unknown queue
-    void dispatcher.dispatch('push', 'send', {});
-    // @ts-expect-error unknown task
-    void dispatcher.dispatch('emails', 'nope', {});
-    // @ts-expect-error generate belongs to reports
-    void dispatcher.dispatch('emails', 'generate', { id: 'r1' });
+    void dispatcher.dispatch(SendEmail, { to: 1 });
+    // @ts-expect-error SendSms has no retries field
+    void dispatcher.dispatch(SendSms, { to: '+44', retries: 1 });
   });
 });
 
 describe('processors', () => {
-  it('are registered for a task on its own queue', () => {
-    TaskProcessor('emails', 'send');
-    TaskProcessor('reports', 'generate');
-    // @ts-expect-error generate belongs to reports
-    TaskProcessor('emails', 'generate');
-    // @ts-expect-error unknown queue
-    TaskProcessor('push', 'send');
-  });
-
   it('receive the schema output type', () => {
-    expectTypeOf<TaskProcessor<'emails', 'send'>['process']>().parameters.toEqualTypeOf<
+    expectTypeOf<TaskProcessor<typeof SendEmail>['process']>().parameters.toEqualTypeOf<
       [{ to: string; retries: number }, TaskContext]
     >();
+  });
+
+  it('are registered with a task definition', () => {
+    TaskProcessor(SendEmail);
+    // @ts-expect-error takes a definition, not a name
+    TaskProcessor('emails');
   });
 });

@@ -2,8 +2,8 @@ import { createHash } from 'node:crypto';
 import type { CloudTasksClient } from '@google-cloud/tasks';
 import { Inject, Injectable } from '@nestjs/common';
 import { CLOUD_TASKS_CLIENT, TASKS_MODULE_OPTIONS } from './tasks.module-definition.js';
-import type { QueueOptions, TasksModuleOptions } from './tasks.options.js';
-import type { QueueName, QueueTasks, TaskInput, TaskName } from './tasks.js';
+import type { TasksModuleOptions } from './tasks.options.js';
+import type { AnyTaskDefinition, TaskInput } from './tasks.js';
 
 export interface DispatchOptions {
   delaySeconds?: number;
@@ -25,20 +25,15 @@ export class TaskDispatcher {
     @Inject(CLOUD_TASKS_CLIENT) private readonly client: CloudTasksClient,
   ) {}
 
-  async dispatch<Q extends QueueName, T extends TaskName<Q>>(
-    queue: Q,
+  async dispatch<T extends AnyTaskDefinition>(
     task: T,
-    payload: TaskInput<Q, T>,
+    payload: TaskInput<T>,
     options: DispatchOptions = {},
   ): Promise<DispatchResult> {
     const { projectId, location, url, oidcToken } = this.options;
-    const config = (this.options.tasks as QueueTasks)[queue]?.[task];
-    if (!config) {
-      throw new Error(`Cannot dispatch ${queue}/${task}: it isn't in the task registry.`);
-    }
+    const { queue, name, dispatchDeadlineSeconds } = task;
     const queuePath = `projects/${projectId}/locations/${location}/queues/${queue}`;
-    const queues: Partial<Record<string, QueueOptions>> = this.options.queues ?? {};
-    const queueOptions = queues[queue];
+    const queueOptions = this.options.queues?.[queue];
     const target = queueOptions?.url ?? url;
 
     try {
@@ -46,17 +41,17 @@ export class TaskDispatcher {
         parent: queuePath,
         task: {
           ...(options.dedupeKey !== undefined && {
-            name: `${queuePath}/tasks/${taskId(task, options.dedupeKey)}`,
+            name: `${queuePath}/tasks/${taskId(name, options.dedupeKey)}`,
           }),
           ...(options.delaySeconds !== undefined && {
             scheduleTime: timestamp(Date.now() + options.delaySeconds * 1000),
           }),
-          ...(config.dispatchDeadlineSeconds !== undefined && {
-            dispatchDeadline: { seconds: config.dispatchDeadlineSeconds },
+          ...(dispatchDeadlineSeconds !== undefined && {
+            dispatchDeadline: { seconds: dispatchDeadlineSeconds },
           }),
           httpRequest: {
             httpMethod: 'POST',
-            url: `${target.replace(/\/+$/, '')}/${queue}/${task}`,
+            url: `${target.replace(/\/+$/, '')}/${queue}/${name}`,
             headers: { 'Content-Type': 'application/json' },
             body: Buffer.from(JSON.stringify(payload)),
             ...(oidcToken && {

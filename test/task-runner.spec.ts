@@ -8,8 +8,9 @@ import {
   type TasksModuleOptions,
 } from '../src/index.js';
 import type { AnyTaskProcessor } from '../src/task-processor.js';
+import type { AnyTaskDefinition } from '../src/tasks.js';
 import { TaskRegistry } from '../src/task-registry.js';
-import { tasks } from './fixtures/tasks.js';
+import { RawEmail, SendEmail, SendEmailPatiently, SendSms, StrictEmail } from './fixtures/tasks.js';
 
 const headers = (retryCount: number) => ({
   'x-cloudtasks-taskname': 'abc123',
@@ -30,7 +31,6 @@ function moduleOptions(overrides: Partial<TasksModuleOptions> = {}): TasksModule
     projectId: 'p',
     location: 'l',
     url: 'https://worker.example/internal/tasks',
-    tasks,
     queues: { emails: { maxRetries: 2 }, sms: { maxRetries: 2 } },
     ...overrides,
   };
@@ -39,11 +39,11 @@ function moduleOptions(overrides: Partial<TasksModuleOptions> = {}): TasksModule
 function setup({
   processor = fakeProcessor(),
   hooks = {},
-  task = 'send',
-}: { processor?: AnyTaskProcessor; hooks?: TaskHooks; task?: string } = {}) {
+  task = SendEmail,
+}: { processor?: AnyTaskProcessor; hooks?: TaskHooks; task?: AnyTaskDefinition } = {}) {
   const options = moduleOptions({ hooks });
   const registry = new TaskRegistry(options, {} as DiscoveryService);
-  registry.register('emails', task, processor);
+  registry.register(task, processor);
   return { runner: new TaskRunner(options, registry), processor };
 }
 
@@ -128,7 +128,7 @@ describe('TaskRunner', () => {
 
     it("uses the task's maxRetries over the queue setting", async () => {
       const { runner } = setup({
-        task: 'send-patiently',
+        task: SendEmailPatiently,
         processor: fakeProcessor({ process: () => Promise.reject(error) }),
       });
 
@@ -192,7 +192,7 @@ describe('TaskRunner', () => {
     });
 
     it('drops a payload rejected by a parser function', async () => {
-      const { runner, processor } = setup({ task: 'strict' });
+      const { runner, processor } = setup({ task: StrictEmail });
 
       await expect(runner.run('emails', 'strict', {}, headers(0))).resolves.toBe('poison');
       expect(processor.process).not.toHaveBeenCalled();
@@ -200,7 +200,7 @@ describe('TaskRunner', () => {
   });
 
   it('passes the body through for an unchecked payload', async () => {
-    const { runner, processor } = setup({ task: 'raw' });
+    const { runner, processor } = setup({ task: RawEmail });
 
     await runner.run('emails', 'raw', { anything: 1 }, headers(0));
 
@@ -256,8 +256,8 @@ describe('TaskRegistry', () => {
     const tasksRegistry = new TaskRegistry(options, {} as DiscoveryService);
     const emailProcessor = fakeProcessor();
     const smsProcessor = fakeProcessor();
-    tasksRegistry.register('emails', 'send', emailProcessor);
-    tasksRegistry.register('sms', 'send', smsProcessor);
+    tasksRegistry.register(SendEmail, emailProcessor);
+    tasksRegistry.register(SendSms, smsProcessor);
     const runner = new TaskRunner(options, tasksRegistry);
 
     await runner.run('sms', 'send', { to: '+44' }, headers(0));
@@ -266,32 +266,25 @@ describe('TaskRegistry', () => {
     expect(emailProcessor.process).not.toHaveBeenCalled();
   });
 
-  it('rejects a processor for a task that is not in the registry', () => {
-    expect(() => {
-      registry().register('emails', 'nope', fakeProcessor());
-    }).toThrow(/emails\/nope, which isn't in the task registry/);
-  });
-
   it('rejects a second processor for the same task', () => {
     const tasksRegistry = registry();
-    tasksRegistry.register('emails', 'send', fakeProcessor());
+    tasksRegistry.register(SendEmail, fakeProcessor());
 
     expect(() => {
-      tasksRegistry.register('emails', 'send', fakeProcessor());
+      tasksRegistry.register(SendEmail, fakeProcessor());
     }).toThrow(/more than one processor/);
   });
 
   it('rejects a task whose queue is not configured', () => {
     expect(() => {
-      registry({ queues: {} }).register('emails', 'send', fakeProcessor());
+      registry({ queues: {} }).register(SendEmail, fakeProcessor());
     }).toThrow(/maxRetries` for queue "emails"/);
   });
 
   it('rejects a task whose queue only sets a url', () => {
     expect(() => {
       registry({ queues: { emails: { url: 'https://other.example/t' } } }).register(
-        'emails',
-        'send',
+        SendEmail,
         fakeProcessor(),
       );
     }).toThrow(/maxRetries` for queue "emails"/);

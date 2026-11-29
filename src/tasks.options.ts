@@ -1,6 +1,5 @@
 import type { CloudTasksClient } from '@google-cloud/tasks';
 import type { TaskContext } from './task-processor.js';
-import type { QueueName, QueueTasks, TaskRegistry } from './tasks.js';
 
 export interface QueueOptions {
   /**
@@ -61,10 +60,8 @@ export interface TasksModuleOptions {
   url: string;
   /** The OIDC token Cloud Tasks attaches when it calls the endpoint. Leave it out to send unsigned tasks, e.g. to the emulator. */
   oidcToken?: OidcTokenOptions;
-  /** The task registry from `defineTasks`. */
-  tasks: TaskRegistry & QueueTasks;
   /** Per-queue settings: `maxRetries` for queues this app processes, and where to send each queue's tasks. */
-  queues?: Partial<Record<QueueName, QueueOptions>>;
+  queues?: Partial<Record<string, QueueOptions>>;
   hooks?: TaskHooks;
   /** Defaults to `new CloudTasksClient()`. Pass one to use the emulator or custom credentials. */
   client?: CloudTasksClient;
