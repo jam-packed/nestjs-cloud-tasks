@@ -543,7 +543,7 @@ TasksModule.forRoot({
 });
 ```
 
-The emulator must be able to reach `url`, and its queues need creating first. Leave out `oidcToken`, unless the emulator is started with `-openid-issuer`, which makes it sign tokens with its own key instead of Google's: [`examples/emulator-e2e`](examples/emulator-e2e) runs that way and verifies them.
+The emulator must be able to reach `url`, and its queues need creating first. Leave out `oidcToken`, unless the emulator is started with `-openid-issuer`, which makes it sign tokens with its own key instead of Google's: [`examples/basic`](examples/basic) includes a guard that verifies them.
 
 ### Your own controller
 

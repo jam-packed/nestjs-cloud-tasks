@@ -1,10 +1,9 @@
 {
-  "name": "emulator-e2e",
+  "name": "example-basic",
   "private": true,
   "type": "commonjs",
   "scripts": {
     "build": "tsc -p .",
-    "e2e": "CLOUD_TASKS_EMULATOR_HOST=${CLOUD_TASKS_EMULATOR_HOST:-localhost:8086} node dist/e2e.js",
     "start": "node dist/main.js"
   },
   "dependencies": {

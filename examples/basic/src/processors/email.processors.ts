@@ -1,21 +1,19 @@
+import { Logger } from '@nestjs/common';
 import { TaskProcessor, type TaskPayload } from '@jam-packed/nestjs-cloud-tasks';
 import { ClsService } from 'nestjs-cls';
-import { EmailProvider, InvalidRecipientError } from '../fakes';
+
+class InvalidRecipientError extends Error {}
 
 @TaskProcessor('emails', 'welcome')
 export class WelcomeEmailProcessor implements TaskProcessor<'emails', 'welcome'> {
-  constructor(
-    private readonly emails: EmailProvider,
-    private readonly cls: ClsService,
-  ) {}
+  private readonly logger = new Logger(WelcomeEmailProcessor.name);
+
+  constructor(private readonly cls: ClsService) {}
 
   process({ email, locale }: TaskPayload<'emails', 'welcome'>) {
-    return this.emails.send({
-      to: email,
-      template: 'welcome',
-      tenantId: this.cls.get<string>('tenantId'),
-      data: { locale },
-    });
+    this.logger.log(
+      `Sending a welcome email to ${email} (${locale ?? 'en'}) for tenant ${this.cls.get<string>('tenantId')}`,
+    );
   }
 
   shouldRetry(error: unknown) {
@@ -23,16 +21,16 @@ export class WelcomeEmailProcessor implements TaskProcessor<'emails', 'welcome'>
   }
 
   onDead({ email }: TaskPayload<'emails', 'welcome'>) {
-    return this.emails.suppress(email);
+    this.logger.warn(`Giving up on the welcome email to ${email}`);
   }
 }
 
 @TaskProcessor('emails', 'password-reset')
 export class PasswordResetEmailProcessor implements TaskProcessor<'emails', 'password-reset'> {
-  constructor(private readonly emails: EmailProvider) {}
+  private readonly logger = new Logger(PasswordResetEmailProcessor.name);
 
   process({ email, expiresInMinutes }: TaskPayload<'emails', 'password-reset'>) {
-    return this.emails.send({ to: email, template: 'password-reset', data: { expiresInMinutes } });
+    this.logger.log(`Sending a password reset to ${email}, valid for ${expiresInMinutes} minutes`);
   }
 
   onDead() {}
