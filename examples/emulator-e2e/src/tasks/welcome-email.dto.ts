@@ -1,4 +1,4 @@
-import { IsOptional, IsString, IsUUID } from 'class-validator';
+import { IsEmail, IsOptional, IsString, IsUUID } from 'class-validator';
 
 export class WelcomeEmailDto {
   @IsUUID()
@@ -6,6 +6,9 @@ export class WelcomeEmailDto {
 
   @IsUUID()
   userId: string;
+
+  @IsEmail()
+  email: string;
 
   @IsOptional()
   @IsString()

@@ -12,14 +12,9 @@ import {
   TASKS_SERVICE_ACCOUNT,
 } from './config';
 import { EventLog } from './events';
+import { FakeServicesModule } from './fakes';
 import { oidcGuard } from './oidc.guards';
 import { PasswordResetEmailProcessor, WelcomeEmailProcessor } from './processors/email.processors';
-import {
-  AlwaysFailProcessor,
-  DeadThrowsOnceProcessor,
-  FailThenSucceedProcessor,
-  PermanentProcessor,
-} from './processors/flaky.processors';
 import { GenerateReportProcessor } from './processors/report.processor';
 import { tasks } from './tasks/registry';
 
@@ -38,21 +33,28 @@ function options(log: EventLog, cls: ClsService): TasksModuleOptions {
     tasks,
     queues: {
       emails: { maxRetries: 8 },
-      flaky: { maxRetries: 8 },
       reports: { maxRetries: 8, url: REPORTS_URL },
     },
     ...(EMULATOR_HOST && { client: emulatorClient() }),
     hooks: {
-      runInContext: (run, { payload }) =>
+      runInContext: (run, { queue, task, payload, context }) =>
         cls.run(() => {
           const { tenantId } = payload as { tenantId?: string };
           if (tenantId) cls.set('tenantId', tenantId);
+          log.record({
+            kind: 'run',
+            queue,
+            task,
+            payload,
+            retryCount: context.retryCount,
+            payloadClass: (payload as object).constructor.name,
+          });
           return run();
         }),
-      onTaskRetry: ({ queue, task, context }) =>
-        log.record({ kind: 'hook:retry', queue, task, retryCount: context.retryCount }),
-      onTaskDead: ({ queue, task, context }) =>
-        log.record({ kind: 'hook:dead', queue, task, retryCount: context.retryCount }),
+      onTaskRetry: ({ queue, task, payload, context }) =>
+        log.record({ kind: 'hook:retry', queue, task, payload, retryCount: context.retryCount }),
+      onTaskDead: ({ queue, task, payload, context }) =>
+        log.record({ kind: 'hook:dead', queue, task, payload, retryCount: context.retryCount }),
       onTaskPoison: ({ queue, task, reason }) =>
         log.record({ kind: `hook:poison:${reason}`, queue, task }),
     },
@@ -62,6 +64,7 @@ function options(log: EventLog, cls: ClsService): TasksModuleOptions {
 @Module({
   imports: [
     EventLogModule,
+    FakeServicesModule,
     ClsModule.forRoot({ global: true }),
     TasksModule.forRootAsync({
       inject: [EventLog, ClsService],
@@ -69,21 +72,14 @@ function options(log: EventLog, cls: ClsService): TasksModuleOptions {
       guards: [oidcGuard(MAIN_URL)],
     }),
   ],
-  providers: [
-    EmailTaskQueue,
-    WelcomeEmailProcessor,
-    PasswordResetEmailProcessor,
-    FailThenSucceedProcessor,
-    AlwaysFailProcessor,
-    PermanentProcessor,
-    DeadThrowsOnceProcessor,
-  ],
+  providers: [EmailTaskQueue, WelcomeEmailProcessor, PasswordResetEmailProcessor],
 })
 export class MainWorkerModule {}
 
 @Module({
   imports: [
     EventLogModule,
+    FakeServicesModule,
     ClsModule.forRoot({ global: true }),
     TasksModule.forRootAsync({
       inject: [EventLog, ClsService],

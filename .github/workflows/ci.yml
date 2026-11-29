@@ -56,7 +56,6 @@ jobs:
             -openid-issuer http://localhost:8980 \
             -queue projects/demo-project/locations/local/queues/emails \
             -queue projects/demo-project/locations/local/queues/reports \
-            -queue projects/demo-project/locations/local/queues/flaky \
             > emulator.log 2>&1 &
           timeout 30 bash -c 'until (echo > /dev/tcp/localhost/8086) 2>/dev/null && curl -sf http://localhost:8980/jwks > /dev/null; do sleep 1; done'
       - run: pnpm install --frozen-lockfile

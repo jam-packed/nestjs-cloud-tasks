@@ -12,23 +12,19 @@ const fromClass =
     return instance;
   };
 
-const attempt = z.object({ id: z.string() });
-
 export const tasks = defineTasks({
   emails: {
     welcome: { payload: fromClass(WelcomeEmailDto) },
     'password-reset': {
-      payload: z.object({ userId: z.string(), expiresInMinutes: z.number().default(30) }),
+      payload: z.object({
+        userId: z.string(),
+        email: z.email(),
+        expiresInMinutes: z.number().default(30),
+      }),
     },
   },
   reports: {
-    generate: { payload: z.object({ tenantId: z.uuid(), reportId: z.uuid() }) },
-  },
-  flaky: {
-    'fail-then-succeed': { payload: attempt },
-    'always-fail': { payload: attempt, maxRetries: 2 },
-    permanent: { payload: attempt },
-    'dead-throws-once': { payload: attempt, maxRetries: 0 },
+    generate: { payload: z.object({ tenantId: z.uuid(), reportId: z.uuid() }), maxRetries: 2 },
   },
 });
 
