@@ -8,7 +8,7 @@ function setup(overrides: Partial<TasksModuleOptions> = {}, createTask = vi.fn()
     projectId: 'proj',
     location: 'europe-west2',
     url: 'https://worker.example/internal/tasks/',
-    auth: { oidc: { serviceAccountEmail: 'tasks@proj.iam.gserviceaccount.com' } },
+    oidcToken: { serviceAccountEmail: 'tasks@proj.iam.gserviceaccount.com' },
     tasks,
     ...overrides,
   };
@@ -48,7 +48,7 @@ describe('TaskDispatcher', () => {
 
   it('uses a custom audience when configured', async () => {
     const { dispatcher, createTask } = setup({
-      auth: { oidc: { serviceAccountEmail: 'sa@x', audience: 'my-audience' } },
+      oidcToken: { serviceAccountEmail: 'sa@x', audience: 'my-audience' },
     });
 
     await dispatcher.dispatch('reports', 'generate', { id: 'r1' });
@@ -58,8 +58,12 @@ describe('TaskDispatcher', () => {
     });
   });
 
-  it('sends no OIDC token when auth is disabled', async () => {
-    const { dispatcher, createTask } = setup({ auth: false });
+  it('sends no OIDC token when oidcToken is not set', async () => {
+    const createTask = vi.fn();
+    const dispatcher = new TaskDispatcher(
+      { projectId: 'proj', location: 'europe-west2', url: 'https://worker.example/t', tasks },
+      { createTask } as unknown as CloudTasksClient,
+    );
 
     await dispatcher.dispatch('reports', 'generate', { id: 'r1' });
 
@@ -171,7 +175,7 @@ describe('TaskDispatcher', () => {
 
     it("prefers the queue's url over the module-wide audience", async () => {
       const { dispatcher, createTask } = setup({
-        auth: { oidc: { serviceAccountEmail: 'sa@x', audience: 'https://worker.example' } },
+        oidcToken: { serviceAccountEmail: 'sa@x', audience: 'https://worker.example' },
         queues: { reports: { url: 'https://reports.example/internal/tasks' } },
       });
 

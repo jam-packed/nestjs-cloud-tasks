@@ -10,12 +10,12 @@ export interface QueueOptions {
   maxRetries?: number;
   /** URL of the task endpoint on the service that processes this queue. Defaults to the module's `url`. */
   url?: string;
-  /** OIDC audience for this queue's tasks. Defaults to this queue's `url` when set, otherwise to `auth.oidc.audience`. */
+  /** OIDC audience for this queue's tasks. Defaults to this queue's `url` when set, otherwise to `oidcToken.audience`. */
   audience?: string;
 }
 
-export interface OidcAuthOptions {
-  /** The service account Cloud Tasks signs requests as. */
+export interface OidcTokenOptions {
+  /** The service account Cloud Tasks signs the token as. */
   serviceAccountEmail: string;
   /** Audience of the token. Defaults to `url`. */
   audience?: string;
@@ -56,8 +56,8 @@ export interface TasksModuleOptions {
   location: string;
   /** Default task endpoint URL, including any global prefix, e.g. `https://worker.run.app/internal/tasks`. A queue can override it. */
   url: string;
-  /** Signs dispatched tasks with an OIDC token. `false` sends unsigned tasks, e.g. to the emulator. */
-  auth: { oidc: OidcAuthOptions } | false;
+  /** The OIDC token Cloud Tasks attaches when it calls the endpoint. Leave it out to send unsigned tasks, e.g. to the emulator. */
+  oidcToken?: OidcTokenOptions;
   /** The task registry from `defineTasks`. */
   tasks: TaskRegistry & QueueTasks;
   /** Per-queue settings: `maxRetries` for queues this app processes, and where to send each queue's tasks. */

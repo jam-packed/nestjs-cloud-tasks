@@ -31,7 +31,7 @@ export class TaskDispatcher {
     payload: TaskInput<Q, T>,
     options: DispatchOptions = {},
   ): Promise<DispatchResult> {
-    const { projectId, location, url, auth } = this.options;
+    const { projectId, location, url, oidcToken } = this.options;
     const config = (this.options.tasks as QueueTasks)[queue]?.[task];
     if (!config) {
       throw new Error(`Cannot dispatch ${queue}/${task}: it isn't in the task registry.`);
@@ -59,10 +59,10 @@ export class TaskDispatcher {
             url: `${target.replace(/\/+$/, '')}/${queue}/${task}`,
             headers: { 'Content-Type': 'application/json' },
             body: Buffer.from(JSON.stringify(payload)),
-            ...(auth && {
+            ...(oidcToken && {
               oidcToken: {
-                serviceAccountEmail: auth.oidc.serviceAccountEmail,
-                audience: queueOptions?.audience ?? queueOptions?.url ?? auth.oidc.audience ?? url,
+                serviceAccountEmail: oidcToken.serviceAccountEmail,
+                audience: queueOptions?.audience ?? queueOptions?.url ?? oidcToken.audience ?? url,
               },
             }),
           },

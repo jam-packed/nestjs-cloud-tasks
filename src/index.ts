@@ -24,7 +24,7 @@ export type { TaskHeaders, TaskOutcome } from './task-runner.js';
 export { TasksModule } from './tasks.module.js';
 export type { TasksEndpointOptions } from './tasks.module-definition.js';
 export type {
-  OidcAuthOptions,
+  OidcTokenOptions,
   PoisonReason,
   QueueOptions,
   TaskExecution,

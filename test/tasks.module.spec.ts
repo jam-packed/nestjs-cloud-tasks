@@ -54,7 +54,6 @@ const baseOptions: TasksModuleOptions = {
   projectId: 'proj',
   location: 'europe-west2',
   url: 'https://worker.example/internal/tasks',
-  auth: false,
   tasks,
   queues: { emails: { maxRetries: 3 } },
   client: { createTask: vi.fn() } as unknown as CloudTasksClient,
@@ -217,7 +216,7 @@ class SharedSecretGuard implements CanActivate {
 describe('guards', () => {
   const oidcOptions: TasksModuleOptions = {
     ...baseOptions,
-    auth: { oidc: { serviceAccountEmail: 'tasks@proj.iam.gserviceaccount.com' } },
+    oidcToken: { serviceAccountEmail: 'tasks@proj.iam.gserviceaccount.com' },
   };
 
   const send = (app: INestApplication, secret?: string) => {

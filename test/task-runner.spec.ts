@@ -30,7 +30,6 @@ function moduleOptions(overrides: Partial<TasksModuleOptions> = {}): TasksModule
     projectId: 'p',
     location: 'l',
     url: 'https://worker.example/internal/tasks',
-    auth: false,
     tasks,
     queues: { emails: { maxRetries: 2 }, sms: { maxRetries: 2 } },
     ...overrides,

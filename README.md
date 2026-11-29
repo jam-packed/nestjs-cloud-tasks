@@ -76,7 +76,7 @@ import { tasks } from './tasks';
       projectId: 'my-project',
       location: 'europe-west2',
       url: 'https://worker-abc123.a.run.app/internal/tasks',
-      auth: { oidc: { serviceAccountEmail: 'tasks@my-project.iam.gserviceaccount.com' } },
+      oidcToken: { serviceAccountEmail: 'tasks@my-project.iam.gserviceaccount.com' },
       tasks,
       queues: { emails: { maxRetries: 8 }, reports: { maxRetries: 3 } },
       guards: [TasksAuthGuard],
@@ -280,11 +280,9 @@ TasksModule.forRoot({
   projectId: 'my-project',
   location: 'europe-west2',
   url: 'https://worker-abc123.a.run.app/internal/tasks',
-  auth: {
-    oidc: {
-      serviceAccountEmail: 'tasks@my-project.iam.gserviceaccount.com',
-      audience: 'https://worker-abc123.a.run.app', // optional, defaults to url
-    },
+  oidcToken: {
+    serviceAccountEmail: 'tasks@my-project.iam.gserviceaccount.com',
+    audience: 'https://worker-abc123.a.run.app', // optional, defaults to url
   },
   queues: {
     emails: { maxRetries: 8 },
@@ -303,7 +301,7 @@ TasksModule.forRoot({
 | `projectId` | GCP project of the queues.                                                                                                                                                                                                                                              |
 | `location`  | Region of the queues, e.g. `europe-west2`.                                                                                                                                                                                                                              |
 | `url`       | Full URL of the task endpoint, **including any global prefix** (e.g. `/v1`). Tasks are sent to `${url}/${queue}/${task}`. A queue can send its tasks to a different service with its own `url`.                                                                         |
-| `auth`      | `{ oidc }` signs dispatched tasks with a Google OIDC token for `serviceAccountEmail`, with `audience` defaulting to `url`. `false` sends unsigned tasks (emulator only).                                                                                                |
+| `oidcToken` | The OIDC token Cloud Tasks attaches when it calls your endpoint: `serviceAccountEmail` signs it and `audience` defaults to `url`. Your guards verify it. Leave it out to send unsigned tasks (emulator only).                                                           |
 | `tasks`     | The registry from `defineTasks`. Every app that dispatches or processes tasks passes the same one.                                                                                                                                                                      |
 | `queues`    | Per-queue settings. `maxRetries` is required for every queue this app processes, unless each of its tasks sets its own; startup fails otherwise. `url` and `audience` send a queue's tasks to another service; see [Several worker services](#several-worker-services). |
 | `hooks`     | Lifecycle hooks; see [Recipes](#recipes). A hook that throws is logged and doesn't change the outcome.                                                                                                                                                                  |
@@ -321,7 +319,7 @@ TasksModule.forRootAsync({
     projectId: config.getOrThrow('GCP_PROJECT'),
     location: config.getOrThrow('TASKS_LOCATION'),
     url: config.getOrThrow('WORKER_URL'),
-    auth: { oidc: { serviceAccountEmail: config.getOrThrow('TASKS_SERVICE_ACCOUNT') } },
+    oidcToken: { serviceAccountEmail: config.getOrThrow('TASKS_SERVICE_ACCOUNT') },
     tasks,
     queues: { emails: { maxRetries: 8 } },
   }),
@@ -333,7 +331,7 @@ TasksModule.forRootAsync({
 
 Signing and verifying are configured separately, and the package only does the signing.
 
-**Signing:** with `auth.oidc`, `dispatch()` attaches a Google-signed OIDC token for `serviceAccountEmail` to every task.
+**Signing:** with `oidcToken`, `dispatch()` asks Cloud Tasks to attach a Google-signed OIDC token for `serviceAccountEmail` whenever it calls your endpoint.
 
 **Verifying:** who may call the endpoint is up to you, so `guards` is required whenever the endpoint is mounted. Pass any Nest guards:
 
@@ -359,7 +357,7 @@ This is a starting point to adapt, not part of the package. It uses `google-auth
 import { CanActivate, ExecutionContext, Injectable, UnauthorizedException } from '@nestjs/common';
 import { OAuth2Client } from 'google-auth-library';
 
-const AUDIENCE = process.env.WORKER_URL!; // the token's audience: the `url` option, unless you set auth.oidc.audience
+const AUDIENCE = process.env.WORKER_URL!; // the token's audience: the `url` option, unless you set oidcToken.audience
 const ALLOWED_CALLERS = [process.env.TASKS_SERVICE_ACCOUNT!];
 
 @Injectable()
@@ -417,7 +415,7 @@ TasksModule.forRoot({
 ```
 
 - `dispatch()` sends a queue's tasks to its `url`, or to the module's `url` if it has none.
-- The OIDC audience is the queue's `audience`, then the queue's `url`, then `auth.oidc.audience`, then the module's `url`. Cloud Run checks that the audience matches the receiving service, so a queue on another service gets an audience of its own by default.
+- The OIDC audience is the queue's `audience`, then the queue's `url`, then `oidcToken.audience`, then the module's `url`. Cloud Run checks that the audience matches the receiving service, so a queue on another service gets an audience of its own by default.
 - Each worker service registers processors only for its own queues and sets `maxRetries` for them. A task that reaches the wrong worker has no processor there, so it's dropped as a poison message, not retried.
 - URLs are set per queue, not per task: a queue is where Cloud Tasks applies rate limits and retry settings. Give a task that needs its own service its own queue.
 
@@ -496,7 +494,7 @@ TasksModule.forRootAsync({
 
 ### Local development with the emulator
 
-Point the client at a Cloud Tasks emulator and disable auth, which the emulator doesn't sign. This needs `@grpc/grpc-js` installed:
+Point the client at a Cloud Tasks emulator and leave out `oidcToken`, since the emulator doesn't sign tasks. This needs `@grpc/grpc-js` installed:
 
 ```ts
 import { credentials } from '@grpc/grpc-js';
@@ -505,7 +503,6 @@ TasksModule.forRoot({
   projectId: 'dev',
   location: 'local',
   url: 'http://host.docker.internal:3000/internal/tasks',
-  auth: false,
   queues: { emails: { maxRetries: 8 } },
   client: new CloudTasksClient({
     servicePath: 'localhost',
