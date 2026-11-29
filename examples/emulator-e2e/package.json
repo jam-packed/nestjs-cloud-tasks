@@ -4,7 +4,8 @@
   "type": "commonjs",
   "scripts": {
     "build": "tsc -p .",
-    "e2e": "node dist/e2e.js"
+    "e2e": "CLOUD_TASKS_EMULATOR_HOST=${CLOUD_TASKS_EMULATOR_HOST:-localhost:8086} node dist/e2e.js",
+    "start": "node dist/main.js"
   },
   "dependencies": {
     "@google-cloud/tasks": "^7.3.1",
@@ -15,6 +16,7 @@
     "@nestjs/platform-express": "^12.6.3",
     "class-transformer": "^0.5.1",
     "class-validator": "^0.15.1",
+    "google-auth-library": "^11.3.4",
     "jose": "^6.2.18",
     "nestjs-cls": "^7.0.2",
     "reflect-metadata": "^0.2.2",

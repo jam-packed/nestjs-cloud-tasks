@@ -421,6 +421,29 @@ TasksModule.forRoot({
 
 ## Setting up Cloud Tasks
 
+### Connecting to Cloud Tasks
+
+To use real Cloud Tasks, leave out `client`. The package then creates `new CloudTasksClient()`, which authenticates with Google's [Application Default Credentials](https://cloud.google.com/docs/authentication/application-default-credentials):
+
+- **On Cloud Run** (or any Google Cloud runtime), as the service's own service account. Grant it the roles under [Permissions](#permissions).
+- **On your machine against a real project**, with the credentials from `gcloud auth application-default login`.
+
+Pass `client` only to change that: to use the [emulator](#local-development-with-the-emulator), or a client with custom credentials or options. A common setup switches on an environment variable, so the same code runs locally and in production:
+
+```ts
+const emulatorHost = process.env.CLOUD_TASKS_EMULATOR_HOST;
+
+TasksModule.forRoot({
+  // ...
+  ...(emulatorHost
+    ? { client: emulatorClient(emulatorHost) } // see the emulator recipe below
+    : { oidcToken: { serviceAccountEmail: process.env.TASKS_SERVICE_ACCOUNT! } }),
+  guards: [TasksAuthGuard],
+});
+```
+
+In production, `oidcToken` names the service account Cloud Tasks signs requests as, and your guard verifies Google's token (see [the example guard](#example-verifying-cloud-tasks-oidc-token)). `url` must be reachable by Cloud Tasks, so it's the deployed worker's public URL, not `localhost`.
+
 ### Queue settings
 
 Let the app own the retry limit and keep Cloud Tasks retrying as a safety net:
@@ -495,7 +518,7 @@ TasksModule.forRootAsync({
 
 ### Local development with the emulator
 
-Point the client at a Cloud Tasks emulator and leave out `oidcToken`, since the emulator doesn't sign tasks. This needs `@grpc/grpc-js` installed:
+Point the client at a Cloud Tasks emulator. This needs `@grpc/grpc-js` installed:
 
 ```ts
 import { credentials } from '@grpc/grpc-js';
@@ -513,7 +536,7 @@ TasksModule.forRoot({
 });
 ```
 
-The emulator must be able to reach `url`, and its queues need creating first.
+The emulator must be able to reach `url`, and its queues need creating first. Leave out `oidcToken`, unless the emulator is started with `-openid-issuer`, which makes it sign tokens with its own key instead of Google's: [`examples/emulator-e2e`](examples/emulator-e2e) runs that way and verifies them.
 
 ### Your own controller
 

@@ -1,11 +1,18 @@
-import { CloudTasksClient } from '@google-cloud/tasks';
-import { credentials } from '@grpc/grpc-js';
 import { Global, Module } from '@nestjs/common';
 import { TasksModule, type TasksModuleOptions } from '@jam-packed/nestjs-cloud-tasks';
 import { ClsModule, ClsService } from 'nestjs-cls';
 import { EmailTaskQueue } from './email-task-queue';
-import { emulatorOidcGuard, TASKS_SERVICE_ACCOUNT } from './emulator-oidc.guard';
+import {
+  EMULATOR_HOST,
+  emulatorClient,
+  LOCATION,
+  MAIN_URL,
+  PROJECT,
+  REPORTS_URL,
+  TASKS_SERVICE_ACCOUNT,
+} from './config';
 import { EventLog } from './events';
+import { oidcGuard } from './oidc.guards';
 import { PasswordResetEmailProcessor, WelcomeEmailProcessor } from './processors/email.processors';
 import {
   AlwaysFailProcessor,
@@ -17,21 +24,10 @@ import { GenerateReportProcessor } from './processors/report.processor';
 import { tasks } from './tasks/registry';
 
 export const eventLog = new EventLog();
-export const PROJECT = 'demo-project';
-export const LOCATION = 'local';
-export const MAIN_URL = 'http://localhost:3999/v1/internal/tasks';
-export const REPORTS_URL = 'http://localhost:4000/v1/report-tasks';
 
 @Global()
 @Module({ providers: [{ provide: EventLog, useValue: eventLog }], exports: [EventLog] })
 class EventLogModule {}
-
-export const emulatorClient = () =>
-  new CloudTasksClient({
-    servicePath: 'localhost',
-    port: 8086,
-    sslCreds: credentials.createInsecure(),
-  });
 
 function options(log: EventLog, cls: ClsService): TasksModuleOptions {
   return {
@@ -45,7 +41,7 @@ function options(log: EventLog, cls: ClsService): TasksModuleOptions {
       flaky: { maxRetries: 8 },
       reports: { maxRetries: 8, url: REPORTS_URL },
     },
-    client: emulatorClient(),
+    ...(EMULATOR_HOST && { client: emulatorClient() }),
     hooks: {
       runInContext: (run, { payload }) =>
         cls.run(() => {
@@ -70,7 +66,7 @@ function options(log: EventLog, cls: ClsService): TasksModuleOptions {
     TasksModule.forRootAsync({
       inject: [EventLog, ClsService],
       useFactory: options,
-      guards: [emulatorOidcGuard(MAIN_URL)],
+      guards: [oidcGuard(MAIN_URL)],
     }),
   ],
   providers: [
@@ -93,7 +89,7 @@ export class MainWorkerModule {}
       inject: [EventLog, ClsService],
       useFactory: options,
       route: 'report-tasks',
-      guards: [emulatorOidcGuard(REPORTS_URL)],
+      guards: [oidcGuard(REPORTS_URL)],
     }),
   ],
   providers: [GenerateReportProcessor],

@@ -2,17 +2,16 @@ import 'reflect-metadata';
 import { randomUUID } from 'node:crypto';
 import { NestFactory } from '@nestjs/core';
 import { TaskDispatcher } from '@jam-packed/nestjs-cloud-tasks';
+import { eventLog, MainWorkerModule, ReportsWorkerModule } from './apps';
 import {
+  EMULATOR_HOST,
   emulatorClient,
-  eventLog,
   LOCATION,
   MAIN_URL,
-  MainWorkerModule,
   PROJECT,
-  ReportsWorkerModule,
-} from './apps';
+  TASKS_SERVICE_ACCOUNT,
+} from './config';
 import { EmailTaskQueue } from './email-task-queue';
-import { TASKS_SERVICE_ACCOUNT } from './emulator-oidc.guard';
 
 const QUEUES = ['emails', 'reports', 'flaky'];
 const results: { name: string; ok: boolean; detail: string }[] = [];
@@ -28,6 +27,9 @@ const resets = (id: string) =>
   ev('process', 'password-reset').filter((e) => (e.payload as { userId: string }).userId === id);
 
 async function main() {
+  if (!EMULATOR_HOST) {
+    throw new Error('These scenarios run against the emulator: set CLOUD_TASKS_EMULATOR_HOST.');
+  }
   const admin = emulatorClient();
   for (const queue of QUEUES) {
     await admin.purgeQueue({ name: `projects/${PROJECT}/locations/${LOCATION}/queues/${queue}` });

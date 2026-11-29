@@ -99,6 +99,9 @@ importers:
       class-validator:
         specifier: ^0.15.1
         version: 0.15.1
+      google-auth-library:
+        specifier: ^11.3.4
+        version: 11.3.4
       jose:
         specifier: ^6.2.18
         version: 6.2.18
