@@ -1,12 +1,9 @@
 import 'reflect-metadata';
 import { NestFactory } from '@nestjs/core';
-import { MainWorkerModule, ReportsWorkerModule } from './apps';
+import { AppModule } from './app.module';
 
 async function bootstrap() {
-  const app = await NestFactory.create(
-    process.env.WORKER === 'reports' ? ReportsWorkerModule : MainWorkerModule,
-  );
-  app.setGlobalPrefix('v1');
+  const app = await NestFactory.create(AppModule);
   await app.listen(Number(process.env.PORT ?? 8080));
 }
 

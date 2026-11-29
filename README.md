@@ -22,6 +22,8 @@
 - [Recipes](#recipes)
 - [Coming from BullMQ](#coming-from-bullmq)
 
+For a minimal app using the package, see [`examples/basic`](examples/basic).
+
 ## Install
 
 ```bash
@@ -533,7 +535,7 @@ TasksModule.forRoot({
 });
 ```
 
-The emulator must be able to reach `url`, and its queues need creating first. Leave out `oidcToken`, unless the emulator is started with `-openid-issuer`, which makes it sign tokens with its own key instead of Google's: [`examples/basic`](examples/basic) includes a guard that verifies them.
+The emulator must be able to reach `url`, and its queues need creating first. Leave out `oidcToken`, unless the emulator is started with `-openid-issuer`, which makes it sign tokens with its own key instead of Google's.
 
 ### Your own controller
 
