@@ -2,7 +2,9 @@ name: Release
 
 # Publishes to npm with trusted publishing (OIDC): no npm token is stored
 # anywhere. On npmjs.com the package's trusted publisher must be this
-# repository and this workflow file (release.yml).
+# repository, this workflow file (release.yml) and the `npm` environment.
+# The publish job runs in the `npm` environment, whose required reviewer
+# approves each release before anything is published.
 
 on:
   push:
@@ -37,6 +39,9 @@ jobs:
   publish:
     needs: [verify-tag, ci]
     runs-on: ubuntu-latest
+    environment:
+      name: npm
+      url: https://www.npmjs.com/package/@jam-packed/nestjs-cloud-tasks
     timeout-minutes: 10
     permissions:
       contents: read
