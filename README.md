@@ -659,8 +659,9 @@ See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 1. Update the version in `package.json` and add its entry to `CHANGELOG.md`.
 2. Merge to `main`, then tag the commit, e.g. `git tag v0.2.0 && git push origin v0.2.0`.
-3. The Release workflow fails straight away if the tag doesn't match `package.json`, then runs the full CI workflow (including the emulator integration tests) and publishes to npm with a provenance attestation. It uses npm trusted publishing (OIDC), so no npm token is stored anywhere: on npmjs.com, the package's trusted publisher is this repository's `release.yml` in the `npm` environment.
-4. The publish job waits in the `npm` environment until a required reviewer approves it under the run's **Review deployments** button.
+3. The Release workflow fails straight away if the tag doesn't match `package.json`, then runs the full CI workflow (including the emulator integration tests). It uses npm trusted publishing (OIDC), so no npm token is stored anywhere: on npmjs.com, the package's trusted publisher is this repository's `release.yml` in the `npm` environment, allowed to stage publishes only.
+4. The publish job waits in the `npm` environment until a required reviewer approves it under the run's **Review deployments** button. It then stages the version on npm with a provenance attestation, using `npm stage publish`.
+5. The staged version goes live only when a maintainer approves it with 2FA, in the **Staged Packages** tab on npmjs.com or with `npm stage approve <stage-id>`.
 
 0.1.0 was published by hand before trusted publishing was set up, so it has no provenance. Releases after it do.
 
