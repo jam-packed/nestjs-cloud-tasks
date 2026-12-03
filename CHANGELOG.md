@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.1
 
 - Releases are published from GitHub Actions with an npm provenance attestation.
 
