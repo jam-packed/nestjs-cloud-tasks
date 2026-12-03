@@ -15,6 +15,8 @@ export interface TaskDefinition<P = unknown, I = P> {
   readonly maxRetries?: number;
   /** Seconds Cloud Tasks waits for a response, from 15 to 1800. Defaults to Cloud Tasks' 600. */
   readonly dispatchDeadlineSeconds?: number;
+  /** Derives a dedupe key from the dispatched payload. A `dedupeKey` passed to `dispatch` overrides it. */
+  dedupeKey?(payload: I): string;
   readonly [payloadTypes]?: { readonly input: I; readonly output: P };
 }
 
@@ -32,6 +34,8 @@ export interface TaskOptions<S extends PayloadSchema> {
   payload: S;
   maxRetries?: number;
   dispatchDeadlineSeconds?: number;
+  /** Derives a dedupe key from the dispatched payload, so every dispatch of this task is deduplicated the same way. */
+  dedupeKey?: (payload: InferPayloadInput<S>) => string;
 }
 
 const QUEUE_ID = /^[A-Za-z0-9-]+$/;
