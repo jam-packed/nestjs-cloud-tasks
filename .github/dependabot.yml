@@ -16,7 +16,3 @@ updates:
       npm-dependencies:
         patterns: ['*']
         update-types: ['minor', 'patch']
-    ignore:
-      # Keep the Node types on the oldest Node version the package supports (engines: >=22).
-      - dependency-name: '@types/node'
-        update-types: ['version-update:semver-major']
