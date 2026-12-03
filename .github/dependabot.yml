@@ -10,5 +10,9 @@ updates:
     schedule:
       interval: monthly
     groups:
+      # Minor and patch updates come together in one PR. Each major update
+      # gets its own PR, so one that isn't ready yet (e.g. TypeScript 7 before
+      # typescript-eslint supports it) doesn't block the others.
       npm-dependencies:
         patterns: ['*']
+        update-types: ['minor', 'patch']
