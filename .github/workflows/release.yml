@@ -1,10 +1,13 @@
 name: Release
 
-# Publishes to npm with trusted publishing (OIDC): no npm token is stored
-# anywhere. On npmjs.com the package's trusted publisher must be this
-# repository, this workflow file (release.yml) and the `npm` environment.
-# The publish job runs in the `npm` environment, whose required reviewer
-# approves each release before anything is published.
+# Stages a release on npm with trusted publishing (OIDC): no npm token is
+# stored anywhere. On npmjs.com the package's trusted publisher must be this
+# repository, this workflow file (release.yml) and the `npm` environment,
+# allowed to `npm stage publish` only.
+#
+# A release needs two approvals: a reviewer of the `npm` environment lets
+# the publish job run, then a maintainer approves the staged version on
+# npmjs.com with 2FA before it goes live.
 
 on:
   push:
@@ -59,4 +62,4 @@ jobs:
           node-version: 24
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
-      - run: npm publish --access public --provenance
+      - run: npm stage publish --access public --provenance
