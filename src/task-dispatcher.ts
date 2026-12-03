@@ -7,7 +7,10 @@ import type { AnyTaskDefinition, TaskInput } from './tasks.js';
 
 export interface DispatchOptions {
   delaySeconds?: number;
-  /** Tasks with the same key are created once. Cloud Tasks keeps the key reserved for about 24 hours, even after the task has run. */
+  /**
+   * Tasks with the same key are created once. Cloud Tasks keeps the key reserved for about 24 hours, even after the task has run.
+   * Overrides the task definition's `dedupeKey`.
+   */
   dedupeKey?: string;
 }
 
@@ -35,13 +38,14 @@ export class TaskDispatcher {
     const queuePath = `projects/${projectId}/locations/${location}/queues/${queue}`;
     const queueOptions = this.options.queues?.[queue];
     const target = queueOptions?.url ?? url;
+    const dedupeKey = options.dedupeKey ?? task.dedupeKey?.(payload);
 
     try {
       await this.client.createTask({
         parent: queuePath,
         task: {
-          ...(options.dedupeKey !== undefined && {
-            name: `${queuePath}/tasks/${taskId(name, options.dedupeKey)}`,
+          ...(dedupeKey !== undefined && {
+            name: `${queuePath}/tasks/${taskId(name, dedupeKey)}`,
           }),
           ...(options.delaySeconds !== undefined && {
             scheduleTime: timestamp(Date.now() + options.delaySeconds * 1000),
@@ -65,7 +69,7 @@ export class TaskDispatcher {
       });
       return { created: true };
     } catch (error) {
-      if (options.dedupeKey !== undefined && isAlreadyExists(error)) {
+      if (dedupeKey !== undefined && isAlreadyExists(error)) {
         return { created: false };
       }
       throw error;

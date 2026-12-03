@@ -307,6 +307,20 @@ export const GenerateReport = defineTask({
 });
 ```
 
+When every dispatch of a task should be deduplicated the same way, derive the key on the definition instead of at each call site. It receives the payload as dispatched, and a `dedupeKey` passed to `dispatch` overrides it:
+
+```ts
+export const ScoreControls = defineTask({
+  queue: 'scoring',
+  name: 'score-controls',
+  payload: ScoreControlsSchema,
+  dedupeKey: ({ runId, group }) => `${runId}:${group}`,
+});
+
+await tasks.dispatch(ScoreControls, { runId, group }); // at most once per run and group
+await tasks.dispatch(ScoreControls, { runId, group }, { dedupeKey: `rerun:${rerunId}` });
+```
+
 ## Configuration
 
 ```ts

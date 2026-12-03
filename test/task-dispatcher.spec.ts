@@ -1,7 +1,7 @@
 import type { CloudTasksClient } from '@google-cloud/tasks';
 import { describe, expect, it, vi } from 'vitest';
 import { TaskDispatcher, type TasksModuleOptions } from '../src/index.js';
-import { GenerateReport, SendEmail } from './fixtures/tasks.js';
+import { GenerateReport, RefreshReport, SendEmail } from './fixtures/tasks.js';
 
 function setup(overrides: Partial<TasksModuleOptions> = {}, createTask = vi.fn()) {
   const options: TasksModuleOptions = {
@@ -103,6 +103,51 @@ describe('TaskDispatcher', () => {
     await expect(
       dispatcher.dispatch(GenerateReport, { id: 'r1' }, { dedupeKey: 'k' }),
     ).resolves.toEqual({ created: false });
+  });
+
+  describe("the task definition's dedupeKey", () => {
+    it('names the task as if its key were passed to dispatch', async () => {
+      const { dispatcher, createTask } = setup();
+
+      await dispatcher.dispatch(RefreshReport, { id: 'r1', section: 'costs' });
+      await dispatcher.dispatch(RefreshReport, { id: 'r1' }, { dedupeKey: 'r1:costs' });
+      await dispatcher.dispatch(RefreshReport, { id: 'r1' });
+
+      const names = [0, 1, 2].map((call) => sentTask(createTask, call).name);
+      expect(names[0]).toMatch(/\/queues\/reports\/tasks\/[0-9a-f]{64}$/);
+      expect(names[1]).toBe(names[0]);
+      expect(names[2]).not.toBe(names[0]);
+    });
+
+    it('is called with the payload as dispatched', async () => {
+      const dedupeKey = vi.fn(() => 'k');
+      const { dispatcher } = setup();
+
+      await dispatcher.dispatch({ ...RefreshReport, dedupeKey }, { id: 'r1' });
+
+      expect(dedupeKey).toHaveBeenCalledWith({ id: 'r1' });
+    });
+
+    it('is overridden by a dedupeKey passed to dispatch', async () => {
+      const dedupeKey = vi.fn(() => 'from-definition');
+      const { dispatcher, createTask } = setup();
+
+      await dispatcher.dispatch({ ...RefreshReport, dedupeKey }, { id: 'r1' }, { dedupeKey: 'k' });
+      await dispatcher.dispatch(GenerateReport, { id: 'r1' }, { dedupeKey: 'k' });
+
+      expect(dedupeKey).not.toHaveBeenCalled();
+      expect(sentTask(createTask, 0).name).toMatch(/\/tasks\/[0-9a-f]{64}$/);
+      // The task name is part of the hash, so the same key on another task gives another ID.
+      expect(sentTask(createTask, 0).name).not.toBe(sentTask(createTask, 1).name);
+    });
+
+    it('reports a duplicate as not created', async () => {
+      const { dispatcher } = setup({}, vi.fn().mockRejectedValue({ code: 6 }));
+
+      await expect(dispatcher.dispatch(RefreshReport, { id: 'r1' })).resolves.toEqual({
+        created: false,
+      });
+    });
   });
 
   it('rethrows other errors', async () => {

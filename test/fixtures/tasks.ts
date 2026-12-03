@@ -40,3 +40,10 @@ export const GenerateReport = defineTask({
   payload: z.object({ id: z.string() }),
   dispatchDeadlineSeconds: 600,
 });
+
+export const RefreshReport = defineTask({
+  queue: 'reports',
+  name: 'refresh',
+  payload: z.object({ id: z.string(), section: z.string().default('all') }),
+  dedupeKey: ({ id, section }) => `${id}:${section ?? 'all'}`,
+});

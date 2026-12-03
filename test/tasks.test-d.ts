@@ -5,6 +5,7 @@ import {
   defineTask,
   TaskProcessor,
   unchecked,
+  type AnyTaskDefinition,
   type TaskContext,
   type TaskDefinition,
   type TaskDispatcher,
@@ -66,6 +67,41 @@ describe('defineTask payload types', () => {
     const task = defineTask({ queue: 'q', name: 't', payload: unchecked<Payload>() });
 
     expectTypeOf(task).toEqualTypeOf<TaskDefinition<Payload>>();
+  });
+});
+
+describe('defineTask dedupeKey', () => {
+  it('receives the schema input type', () => {
+    defineTask({
+      queue: 'q',
+      name: 't',
+      payload: z.object({ id: z.string(), attempts: z.number().default(0) }),
+      dedupeKey: (payload) => {
+        expectTypeOf(payload).toEqualTypeOf<Input>();
+        return payload.id;
+      },
+    });
+  });
+
+  it('must return a string', () => {
+    defineTask({
+      queue: 'q',
+      name: 't',
+      payload: unchecked<Payload>(),
+      // @ts-expect-error a dedupe key is a string
+      dedupeKey: (payload) => payload.attempts,
+    });
+  });
+
+  it('keeps the task assignable to AnyTaskDefinition', () => {
+    const task = defineTask({
+      queue: 'q',
+      name: 't',
+      payload: unchecked<Payload>(),
+      dedupeKey: ({ id }) => id,
+    });
+
+    expectTypeOf(task).toExtend<AnyTaskDefinition>();
   });
 });
 

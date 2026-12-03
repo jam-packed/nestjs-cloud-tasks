@@ -18,6 +18,7 @@ import {
   TaskProcessor,
   TasksModule,
   type TaskContext,
+  type TaskInput,
   type TaskPayload,
 } from '../../src/index.js';
 
@@ -224,6 +225,19 @@ describe('against the Cloud Tasks emulator', () => {
     await waitFor(() => eventsFor('process', 'dedupe').length === 1);
     await settle();
     expect(eventsFor('process', 'dedupe')).toHaveLength(1);
+  });
+
+  it("creates a task once per key from the definition's dedupeKey", async () => {
+    const run = String(Date.now());
+    const KeyedWork = { ...Work, dedupeKey: ({ id }: TaskInput<typeof Work>) => `${id}-${run}` };
+
+    const first = await dispatcher.dispatch(KeyedWork, { id: 'keyed', mode: 'ok' });
+    const second = await dispatcher.dispatch(KeyedWork, { id: 'keyed', mode: 'ok' });
+
+    expect([first.created, second.created]).toEqual([true, false]);
+    await waitFor(() => eventsFor('process', 'keyed').length === 1);
+    await settle();
+    expect(eventsFor('process', 'keyed')).toHaveLength(1);
   });
 
   it('does not run a delayed task before it is due', async () => {
