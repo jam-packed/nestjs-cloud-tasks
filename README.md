@@ -645,9 +645,9 @@ See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 1. Update the version in `package.json` and add its entry to `CHANGELOG.md`.
 2. Merge to `main`, then tag the commit, e.g. `git tag v0.2.0 && git push origin v0.2.0`.
-3. The Release workflow checks that the tag matches `package.json`, runs the checks and publishes to npm with provenance. It uses npm trusted publishing, so no npm token is stored: on npmjs.com, add this repository and `release.yml` as the package's trusted publisher.
+3. The Release workflow fails straight away if the tag doesn't match `package.json`, then runs the full CI workflow (including the emulator integration tests) and publishes to npm with a provenance attestation. It uses npm trusted publishing (OIDC), so no npm token is stored anywhere: on npmjs.com, the package's trusted publisher is this repository's `release.yml`.
 
-npm only accepts a trusted publisher for a package that already exists, so publish the first version by hand from a clean checkout of the tag (`pnpm install && pnpm build && npm publish --provenance=false`; provenance needs CI), then set up the trusted publisher for later releases.
+0.1.0 was published by hand before trusted publishing was set up, so it has no provenance. Releases after it do.
 
 ## Licence
 

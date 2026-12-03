@@ -1,31 +1,67 @@
 name: Release
 
+# Publishes to npm with trusted publishing (OIDC): no npm token is stored
+# anywhere. On npmjs.com the package's trusted publisher must be this
+# repository and this workflow file (release.yml).
+
 on:
   push:
     tags: ['v*']
 
-permissions:
-  contents: read
-  id-token: write
+permissions: {}
 
 jobs:
+  verify-tag:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check the tag matches package.json
+        run: |
+          version="$(node -p "require('./package.json').version")"
+          if [ "${GITHUB_REF_NAME}" != "v${version}" ]; then
+            echo "::error::Tag ${GITHUB_REF_NAME} does not match package.json version ${version} (expected v${version})"
+            exit 1
+          fi
+
+  ci:
+    needs: verify-tag
+    permissions:
+      contents: read
+    uses: ./.github/workflows/ci.yml
+
   publish:
+    needs: [verify-tag, ci]
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
     steps:
-      - uses: actions/checkout@v7
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      # No dependency cache and no registry-url here: this job can mint an
+      # OIDC token, so it neither restores a cache other runs wrote nor gets
+      # an .npmrc with an auth-token placeholder.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
-          cache: pnpm
-          registry-url: https://registry.npmjs.org
+      - name: Ensure npm >= 11.5.1 (needed for trusted publishing)
+        run: |
+          if ! node -e '
+            const [a, b, c] = process.argv[1].split(".").map(Number);
+            process.exit(a > 11 || (a === 11 && (b > 5 || (b === 5 && c >= 1))) ? 0 : 1);
+          ' "$(npm --version)"; then
+            npm install -g npm@latest
+          fi
+          node --version
+          npm --version
       - run: pnpm install --frozen-lockfile
-      - name: Check the tag matches package.json
-        run: test "${GITHUB_REF_NAME}" = "v$(node -p "require('./package.json').version")"
-      - run: pnpm lint
-      - run: pnpm typecheck
-      - run: pnpm test
       - run: pnpm build
-      - run: pnpm check:exports
-      - run: npm publish
+      - run: npm publish --access public --provenance
